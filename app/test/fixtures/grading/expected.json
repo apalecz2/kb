@@ -1,0 +1,132 @@
+{
+  "tz": "America/New_York",
+  "now": "2026-11-03T12:00:00.000-05:00",
+  "stats": {
+    "today": "2026-11-03",
+    "streak": {
+      "current": 0,
+      "best": 1,
+      "today_count": 0
+    },
+    "totals": {
+      "attempts": 3,
+      "pending": 0,
+      "flags_open": 1
+    },
+    "days": {
+      "2026-11-01": {
+        "attempts": 3,
+        "final": 3,
+        "score_sum": 1.5,
+        "pending": 0
+      }
+    },
+    "accuracy": {
+      "t/a": {
+        "2026-W44": {
+          "n": 3,
+          "score_sum": 2
+        }
+      },
+      "t/b": {
+        "2026-W44": {
+          "n": 1,
+          "score_sum": 0
+        }
+      }
+    },
+    "calibration": {
+      "agreement": {
+        "t/a": {
+          "n": 2,
+          "agree": 0,
+          "self_sum": 2,
+          "claude_sum": 0.5
+        },
+        "t/b": {
+          "n": 1,
+          "agree": 0,
+          "self_sum": 1,
+          "claude_sum": 0.5
+        }
+      },
+      "confidence": {
+        "1": {
+          "n": 1,
+          "score_sum": 0
+        },
+        "2": {
+          "n": 1,
+          "score_sum": 0.5
+        },
+        "3": {
+          "n": 1,
+          "score_sum": 1
+        }
+      }
+    }
+  },
+  "state": {
+    "concepts": {
+      "a.one": {
+        "attempts": 2,
+        "history": [
+          {
+            "score": 1,
+            "rating": 4,
+            "status": "final"
+          },
+          {
+            "score": 1,
+            "rating": 3,
+            "status": "final"
+          }
+        ]
+      },
+      "a.two": {
+        "attempts": 1,
+        "lapses": 0,
+        "history": [
+          {
+            "score": 0,
+            "rating": 1
+          }
+        ],
+        "due_now": true
+      },
+      "b.one": {
+        "attempts": 1,
+        "history": [
+          {
+            "score": 0,
+            "rating": 1
+          }
+        ],
+        "due_now": true
+      }
+    },
+    "questions": {
+      "q-0004": {
+        "flagged": true,
+        "retired": false
+      },
+      "q-0003": {
+        "attempts": 1,
+        "last_score": 0.5
+      }
+    }
+  },
+  "sessions": [
+    {
+      "scope": "all",
+      "size": 5,
+      "items": [
+        "q-0002"
+      ],
+      "shortage": {
+        "t/a": 1,
+        "t/b": 1
+      }
+    }
+  ]
+}

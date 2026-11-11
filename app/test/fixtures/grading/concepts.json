@@ -1,0 +1,28 @@
+{
+  "v": 1,
+  "concepts": [
+    {
+      "id": "a.one",
+      "title": "A1",
+      "topic": "t/a",
+      "related": [
+        "b.one"
+      ],
+      "note": "notes/t.md"
+    },
+    {
+      "id": "a.two",
+      "title": "A2",
+      "topic": "t/a",
+      "related": [],
+      "note": "notes/t.md"
+    },
+    {
+      "id": "b.one",
+      "title": "B1",
+      "topic": "t/b",
+      "related": [],
+      "note": "notes/t.md"
+    }
+  ]
+}

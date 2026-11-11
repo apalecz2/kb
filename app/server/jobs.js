@@ -1,0 +1,143 @@
+// Background jobs: grading, generating, ingesting, fetching sources. Each kind runs in a lane and
+// each lane runs one job at a time, so Claude calls never overlap (predictable cost, no write
+// races) while a slow download doesn't hold up grading. Finished jobs are appended to
+// log/jobs.jsonl so the activity page survives restarts.
+import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { isoLocal } from '../core/util.js';
+import { PATHS } from './repo.js';
+
+const KEEP = 200;        // finished jobs kept in memory
+const LOG_LINES = 400;   // log lines kept per job
+
+export class Jobs extends EventEmitter {
+  constructor(repo) {
+    super();
+    this.repo = repo;
+    this.kinds = new Map();
+    this.jobs = new Map();   // id -> job (insertion order = creation order)
+    this.lanes = new Map();  // lane -> { running: job|null }
+  }
+
+  /**
+   * @param {string} kind
+   * @param {{ lane: string, title: (params) => string, run: (ctx) => Promise<{summary: string, result?: object}> }} def
+   */
+  register(kind, def) { this.kinds.set(kind, def); }
+
+  /** Load the history of finished jobs. */
+  async load() {
+    const { records } = await this.repo.readJSONL(PATHS.jobs);
+    for (const r of records.slice(-KEEP)) this.jobs.set(r.id, { ...r, log: r.log ?? [] });
+  }
+
+  /**
+   * Queue a job. If an identical job (same kind and params) is already queued, returns that one
+   * instead: a second "grade pending answers" while one is waiting would do nothing new.
+   */
+  enqueue(kind, params = {}, { reason = 'manual' } = {}) {
+    const def = this.kinds.get(kind);
+    if (!def) throw new Error(`Unknown job kind ${kind}`);
+    const key = `${kind}:${JSON.stringify(params)}`;
+    const dup = [...this.jobs.values()].find(j => j.status === 'queued' && j.key === key);
+    if (dup) return summary(dup);
+    const job = {
+      v: 1, id: randomUUID(), kind, lane: def.lane, key, params, reason,
+      title: def.title(params), status: 'queued', progress: null,
+      created: isoLocal(), started: null, finished: null, summary: null, result: null, error: null,
+      cost_usd: null, log: [],
+    };
+    this.jobs.set(job.id, job);
+    this._emit(job);
+    queueMicrotask(() => this._pump(job.lane));
+    return summary(job);
+  }
+
+  get(id) { return this.jobs.get(id) ?? null; }
+
+  list({ limit = 50 } = {}) {
+    return [...this.jobs.values()].reverse().slice(0, limit).map(summary);
+  }
+
+  active() { return [...this.jobs.values()].filter(j => j.status === 'queued' || j.status === 'running').map(summary); }
+
+  /** Most recent finished job of a kind matching a predicate on params. */
+  lastFinished(kind, pred = () => true) {
+    return [...this.jobs.values()].reverse().find(j => j.kind === kind && j.finished && pred(j.params)) ?? null;
+  }
+
+  isPending(kind, pred = () => true) {
+    return [...this.jobs.values()].some(j => j.kind === kind && (j.status === 'queued' || j.status === 'running') && pred(j.params));
+  }
+
+  cancel(id) {
+    const job = this.jobs.get(id);
+    if (!job) return null;
+    if (job.status === 'queued') { this._finish(job, 'cancelled', { summary: 'Cancelled before it started' }); }
+    else if (job.status === 'running') job._abort?.abort();
+    return job;
+  }
+
+  /** Resolves when no job is queued or running. For tests and the CLI. */
+  idle() {
+    if (!this.active().length) return Promise.resolve();
+    return new Promise(res => {
+      const check = () => { if (!this.active().length) { this.off('job', check); res(); } };
+      this.on('job', check);
+    });
+  }
+
+  _pump(lane) {
+    const l = this.lanes.get(lane) ?? this.lanes.set(lane, { running: null }).get(lane);
+    if (l.running) return;
+    const next = [...this.jobs.values()].find(j => j.lane === lane && j.status === 'queued');
+    if (!next) return;
+    l.running = next;
+    this._run(next).finally(() => { l.running = null; this._pump(lane); });
+  }
+
+  async _run(job) {
+    const def = this.kinds.get(job.kind);
+    const abort = new AbortController();
+    job._abort = abort;
+    job.status = 'running';
+    job.started = isoLocal();
+    this._emit(job);
+    const ctx = {
+      job, params: job.params, signal: abort.signal,
+      log: msg => { job.log.push(`${isoLocal().slice(11, 19)} ${msg}`); if (job.log.length > LOG_LINES) job.log.splice(0, job.log.length - LOG_LINES); this._emit(job); },
+      progress: msg => { job.progress = msg; this._emit(job); },
+      cost: usd => { if (usd != null) job.cost_usd = Math.round(((job.cost_usd ?? 0) + usd) * 10000) / 10000; },
+      enqueue: (kind, params, opts) => this.enqueue(kind, params, opts),
+    };
+    try {
+      const out = await def.run(ctx);
+      this._finish(job, 'done', out ?? {});
+    } catch (e) {
+      if (e.cancelled || abort.signal.aborted) this._finish(job, 'cancelled', { summary: 'Cancelled' });
+      else {
+        console.error(`job ${job.kind} failed:`, e);
+        this._finish(job, 'failed', { error: e.message });
+      }
+    }
+  }
+
+  _finish(job, status, { summary = null, result = null, error = null }) {
+    Object.assign(job, { status, summary, result, error, finished: isoLocal(), progress: null });
+    delete job._abort;
+    this._emit(job);
+    const { key, _abort, ...record } = job;
+    this.repo.appendJSONL(PATHS.jobs, [{ ...record, log: job.log.slice(-60) }]).catch(e => console.error(`could not record job: ${e.message}`));
+    const finished = [...this.jobs.values()].filter(j => j.finished);
+    for (const j of finished.slice(0, Math.max(0, finished.length - KEEP))) this.jobs.delete(j.id);
+    this.emit('finished', job);
+  }
+
+  _emit(job) { this.emit('job', summary(job)); }
+}
+
+/** A job without its log, for lists and live updates. */
+export function summary(job) {
+  const { log, key, _abort, ...rest } = job;
+  return { ...rest, log_lines: log?.length ?? 0, last_log: log?.[log.length - 1] ?? null };
+}

@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "concepts": [
+    {
+      "id": "c.new",
+      "title": "C",
+      "topic": "t/c",
+      "related": [],
+      "note": "notes/t.md",
+      "aliases": [
+        "c.old"
+      ]
+    },
+    {
+      "id": "c.two",
+      "title": "C2",
+      "topic": "t/c",
+      "related": [
+        "c.new"
+      ],
+      "note": "notes/t.md"
+    }
+  ]
+}

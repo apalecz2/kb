@@ -1,0 +1,13 @@
+{
+  "name": "study-kb",
+  "private": true,
+  "type": "module",
+  "description": "Study knowledge base and quiz server. No dependencies: Node's standard library plus vendored browser libraries.",
+  "engines": { "node": ">=18.17" },
+  "scripts": {
+    "start": "node app/cli.js serve --open",
+    "serve": "node app/cli.js serve",
+    "validate": "node app/cli.js validate",
+    "test": "node --test app/test/core.test.js app/test/topics.test.js app/test/server.test.js"
+  }
+}

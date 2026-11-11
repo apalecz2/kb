@@ -1,0 +1,31 @@
+# Knowledge base content: personal data, never committed. Only the app is versioned.
+# Patterns are anchored to the root so app/test/sample-kb and app/test/fixtures stay tracked.
+# The server recreates these folders on start and treats the files as empty when missing.
+/sources/
+/sources.json
+/notes/
+/concepts.json
+/questions/
+/log/
+/drafts/
+/derived/
+
+# Secrets
+.kb-token
+.env
+.env.*
+
+# Leftovers from interrupted atomic writes (app/server/repo.js)
+*.tmp-*
+
+# Dependencies (none today, but in case any are added)
+node_modules/
+
+# Local Claude Code settings
+.claude/settings.local.json
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
+*.swp

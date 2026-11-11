@@ -1,0 +1,59 @@
+{
+  "tz": "America/Los_Angeles",
+  "now": "2026-11-07T23:30:00.000-08:00",
+  "stats": {
+    "today": "2026-11-07",
+    "streak": {
+      "current": 1,
+      "best": 2,
+      "today_count": 2,
+      "today_met": true
+    },
+    "totals": {
+      "attempts": 7,
+      "pending": 1
+    },
+    "days": {
+      "2026-11-07": {
+        "attempts": 2,
+        "final": 1,
+        "pending": 1
+      }
+    }
+  },
+  "state": {
+    "concepts": {
+      "c.new": {
+        "attempts": 7
+      },
+      "c.two": {
+        "attempts": 1,
+        "history": [
+          {
+            "score": 0.5,
+            "rating": 2,
+            "status": "pending"
+          }
+        ]
+      }
+    },
+    "questions": {
+      "q-0004": {
+        "retired": true,
+        "replaced_by": "q-0003"
+      }
+    }
+  },
+  "sessions": [
+    {
+      "scope": "topic:t/c",
+      "size": 3,
+      "items_count": 2
+    },
+    {
+      "scope": "concept:c.old",
+      "size": 5,
+      "items_count": 2
+    }
+  ]
+}

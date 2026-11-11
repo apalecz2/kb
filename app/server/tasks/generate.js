@@ -1,0 +1,183 @@
+// Adds questions for a topic, and rewrites the topic's flagged questions. One `claude -p` call
+// with read access to notes/ only. Every question is validated before it is appended.
+import { validate, checkQuestion } from '../../core/schema.js';
+import { normalizeAnswer, inTopic, isoLocal } from '../../core/util.js';
+import { sectionOf, citations } from '../../core/markdown.js';
+import { loadPrompt, loadSchemas } from '../store.js';
+import { PATHS } from '../repo.js';
+
+const GEN_ITEM = {
+  type: 'object',
+  required: ['type', 'concepts', 'difficulty', 'prompt', 'explanation', 'source'],
+  properties: {
+    type: { type: 'string', enum: ['mc', 'cloze', 'short', 'long'] },
+    concepts: { type: 'array', items: { type: 'string' } },
+    difficulty: { type: 'integer' },
+    prompt: { type: 'string' },
+    explanation: { type: 'string' },
+    source: { type: 'string' },
+    options: { type: 'array', items: { type: 'string' } },
+    answer: { type: 'integer' },
+    text: { type: 'string' },
+    accept: { type: 'array', items: { type: 'string' } },
+    key_points: { type: 'array', items: { type: 'object', required: ['point', 'concept'], properties: { point: { type: 'string' }, concept: { type: 'string' } } } },
+    model_answer: { type: 'string' },
+    replaces: { type: 'string' },
+  },
+};
+export const GEN_OUT = { type: 'object', required: ['questions'], properties: { questions: { type: 'array', items: GEN_ITEM } } };
+const QUESTION_FIELDS = ['type', 'concepts', 'difficulty', 'prompt', 'explanation', 'source', 'options', 'answer', 'text', 'accept', 'key_points', 'model_answer'];
+
+/** Split n across types by the configured mix (largest remainder). */
+export function typeCounts(n, mix = {}) {
+  let m = Object.fromEntries(Object.entries(mix).filter(([, v]) => v > 0));
+  if (!Object.keys(m).length) m = { mc: 1 };
+  const total = Object.values(m).reduce((a, b) => a + b, 0);
+  const raw = Object.fromEntries(Object.entries(m).map(([k, v]) => [k, (n * v) / total]));
+  const out = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, Math.floor(v)]));
+  const left = n - Object.values(out).reduce((a, b) => a + b, 0);
+  Object.keys(raw).sort((a, b) => (raw[b] - out[b]) - (raw[a] - out[a])).slice(0, left).forEach(k => out[k]++);
+  return Object.fromEntries(Object.entries(out).filter(([, v]) => v));
+}
+
+/** Sources a question draws on: citations in the note section it cites, else the note's frontmatter. */
+export function sourcesFor(q, snap) {
+  const [path, anchor] = q.source.split('#');
+  const text = snap.noteText.get(path);
+  if (!text) return [];
+  const known = new Set(snap.sources.map(s => s.id));
+  let ids = citations(sectionOf(text, anchor));
+  if (!ids.length) {
+    const fm = snap.notes.get(path)?.meta?.sources;
+    ids = Array.isArray(fm) ? fm : fm ? [fm] : [];
+  }
+  return ids.filter(id => known.has(id));
+}
+
+const promptText = q => (q.type === 'cloze' ? q.text : q.prompt) ?? '';
+
+/**
+ * params: { topic, n?, source? }
+ */
+export async function generate(ctx, { store, claude }, { dryRun = false } = {}) {
+  const snap = await store.snapshot({ fresh: true });
+  const topic = String(ctx.params.topic ?? '').replace(/^\/+|\/+$/g, '');
+  const sourceId = ctx.params.source ?? null;
+  const concepts = snap.concepts.filter(c => inTopic(c.topic, topic));
+  if (!concepts.length) {
+    const known = [...new Set(snap.concepts.map(c => c.topic))].sort();
+    throw new Error(`No concepts in topic "${topic}". Known topics: ${known.join(', ') || '(none)'}`);
+  }
+  if (sourceId && !snap.sources.some(s => s.id === sourceId)) throw new Error(`Unknown source "${sourceId}"`);
+  const n = ctx.params.n ?? snap.config.generate?.default_n ?? 20;
+  const ids = new Set(concepts.map(c => c.id));
+  const resolve = c => snap.index.resolve(c);
+  const qConcepts = q => new Set(q.concepts.map(resolve).filter(Boolean));
+  const meta = id => snap.state.questions[id];
+
+  const active = snap.questions.filter(q => !meta(q.id)?.retired && [...qConcepts(q)].some(c => ids.has(c)));
+  const flagged = active.filter(q => meta(q.id)?.flagged);
+  const count = Object.fromEntries(concepts.map(c => [c.id, 0]));
+  for (const q of active) if (!meta(q.id)?.flagged) for (const c of qConcepts(q)) if (c in count) count[c]++;
+
+  const flagsBy = new Map();
+  for (const e of snap.events) if (e.type === 'flag') (flagsBy.get(e.question_id) ?? flagsBy.set(e.question_id, []).get(e.question_id)).push(e);
+
+  const notePaths = [...new Set([...concepts.map(c => c.note.split('#')[0]),
+    ...[...snap.notes.keys()].filter(p => inTopic(p.replace(/^notes\//, '').replace(/\.md$/, ''), topic))])].sort();
+  const conceptLines = concepts.map(c => `- \`${c.id}\`: ${c.title} (${count[c.id]} question${count[c.id] === 1 ? '' : 's'}; note ${c.note}; related: ${c.related.join(', ') || 'none'})`).join('\n');
+  const existing = active.map(q => `- [${q.type}] ${promptText(q)}`).join('\n') || '(none)';
+  const counts = typeCounts(n, snap.config.generate?.type_mix);
+  const mix = Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(', ');
+  const flaggedText = flagged.length ? 'Also rewrite each of these flagged questions, fixing the problem described. Return each rewrite as an extra question (in addition to the new ones) with `replaces` set to the flagged ID:\n\n' +
+    flagged.map(q => {
+      const reasons = (flagsBy.get(q.id) ?? []).map(f => f.reason + (f.note ? `: ${f.note}` : '')).join('; ');
+      const body = Object.fromEntries(QUESTION_FIELDS.filter(k => k in q).map(k => [k, q[k]]));
+      return `### ${q.id} (flagged: ${reasons})\n\`\`\`json\n${JSON.stringify(body, null, 2)}\n\`\`\``;
+    }).join('\n\n') : '';
+  const sourceText = sourceId ? `Only write questions answerable from material the notes cite to the source \`${sourceId}\` (citations like [@${sourceId} ...]). Cite as \`source\` a section that carries that citation. Skip concepts that have no such material.` : '';
+
+  const prompt = (await loadPrompt('generate'))
+    .replace('{{TOPIC}}', topic)
+    .replace('{{NOTES}}', notePaths.map(p => `- ${p.replace(/^notes\//, '')}`).join('\n'))
+    .replace('{{CONCEPTS}}', conceptLines)
+    .replace('{{N}}', String(n))
+    .replace('{{MIX}}', mix)
+    .replace('{{EXISTING}}', existing)
+    .replace('{{SOURCE}}', sourceText)
+    .replace('{{FLAGGED}}', flaggedText);
+
+  ctx.log(`Topic ${topic}: ${concepts.length} concepts, ${active.length - flagged.length} active questions, ${flagged.length} flagged. Asking for ${n} (${mix})${flagged.length ? ` + ${flagged.length} rewrite(s)` : ''}${sourceId ? `, from source ${sourceId}` : ''}.`);
+  if (dryRun) return { summary: 'Dry run', result: { prompt } };
+
+  ctx.progress(`Writing ${n} question${n === 1 ? '' : 's'} for ${topic}`);
+  const out = await claude({
+    prompt, schema: GEN_OUT, cwd: store.repo.abs(PATHS.notes), tools: ['Read', 'Glob', 'Grep'],
+    allowed: ['Read(./**)', 'Glob(./**)', 'Grep(./**)'], model: snap.config.generate?.model ?? null, signal: ctx.signal,
+    onProgress: p => ctx.log(p.text),
+  });
+  ctx.cost(out.cost_usd);
+  ctx.progress('Checking questions');
+
+  const schemas = await loadSchemas();
+  const flaggedIds = new Set(flagged.map(q => q.id));
+  const today = isoLocal().slice(0, 10);
+  const accepted = [], retires = [], rejected = [], rewritten = new Set();
+  const seenPrompts = new Set(snap.rawPool.map(q => normalizeAnswer(promptText(q))));
+  for (const [i, raw] of (out.payload?.questions ?? []).entries()) {
+    if (!raw || typeof raw !== 'object') { rejected.push([i, 'not an object']); continue; }
+    const q = { v: 1, id: 'q-0000', type: raw.type };
+    for (const k of QUESTION_FIELDS) if (k in raw && k !== 'type') q[k] = raw[k];
+    q.concepts = (q.concepts ?? []).map(c => resolve(c) ?? c);
+    for (const kp of q.key_points ?? []) if (kp && typeof kp === 'object') kp.concept = resolve(kp.concept) ?? kp.concept;
+    Object.assign(q, { created: today, generator: 'claude-p' });
+    const errs = validate(schemas.question, q);
+    if (!errs.length) {
+      errs.push(...checkQuestion(q, snap.index));
+      const [p, a] = q.source.split('#');
+      const note = snap.notes.get(p);
+      if (!note) errs.push(`source: ${p} does not exist`);
+      else if (a && !note.anchors.has(a)) errs.push(`source: no heading with anchor #${a} in ${p}`);
+      else {
+        const src = sourcesFor(q, snap);
+        if (src.length) q.sources = src;
+        if (sourceId && !src.includes(sourceId)) errs.push(`its section does not cite ${sourceId}`);
+      }
+    }
+    if (!q.concepts.some(c => ids.has(c))) errs.push(`tests no concept in ${topic}`);
+    const key = normalizeAnswer(promptText(q));
+    if (seenPrompts.has(key)) errs.push('duplicates an existing question');
+    if (raw.replaces != null) {
+      if (!flaggedIds.has(raw.replaces)) errs.push(`replaces "${raw.replaces}", which is not a flagged question in this topic`);
+      else if (rewritten.has(raw.replaces)) errs.push(`second rewrite of "${raw.replaces}"`);
+    }
+    if (errs.length) { rejected.push([i, errs.join('; ')]); continue; }
+    seenPrompts.add(key);
+    accepted.push({ q, replaces: raw.replaces ?? null });
+    if (raw.replaces) rewritten.add(raw.replaces);
+  }
+
+  // Assign ids under the lock, from the pool as it is now, so concurrent writers can't collide.
+  await store.repo.transaction(async () => {
+    const { records } = await store.repo.readJSONL(PATHS.pool);
+    let next = records.reduce((m, r) => Math.max(m, Number(/^q-(\d+)$/.exec(r.id ?? '')?.[1] ?? 0)), 0) + 1;
+    for (const a of accepted) {
+      a.q.id = `q-${String(next++).padStart(4, '0')}`;
+      if (a.replaces) retires.push({ type: 'retire', question_id: a.replaces, replaced_by: a.q.id });
+    }
+    await store.appendQuestions(accepted.map(a => a.q));
+    await store.appendEvents(retires);
+  });
+
+  const byType = {};
+  for (const { q } of accepted) byType[q.type] = (byType[q.type] ?? 0) + 1;
+  for (const [i, why] of rejected) ctx.log(`rejected #${i}: ${why}`);
+  const missed = flagged.filter(q => !rewritten.has(q.id)).map(q => q.id);
+  if (missed.length) ctx.log(`flagged questions not rewritten: ${missed.join(', ')}`);
+  ctx.log(`model: ${out.model}`);
+  const summary = `Added ${accepted.length} question${accepted.length === 1 ? '' : 's'} to ${topic}` +
+    (Object.keys(byType).length ? ` (${Object.entries(byType).map(([k, v]) => `${v} ${k}`).join(', ')})` : '') +
+    (retires.length ? `, rewrote ${retires.length} flagged` : '') + (rejected.length ? `, rejected ${rejected.length}` : '');
+  if (!accepted.length && rejected.length) throw new Error(`${summary}. See the log for reasons.`);
+  return { summary, result: { topic, accepted: accepted.map(a => a.q.id), rejected: rejected.length, rewritten: [...rewritten], model: out.model } };
+}

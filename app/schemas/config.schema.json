@@ -1,0 +1,192 @@
+{
+  "$id": "config.schema.json",
+  "type": "object",
+  "required": [
+    "v",
+    "schema_version",
+    "streak_threshold",
+    "session_size",
+    "unseen_days",
+    "fsrs",
+    "generate",
+    "review"
+  ],
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "schema_version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "streak_threshold": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "session_size": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200
+    },
+    "unseen_days": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "mastered_stability_days": {
+      "type": "number",
+      "minimum": 1
+    },
+    "fsrs": {
+      "type": "object",
+      "required": [
+        "request_retention",
+        "maximum_interval"
+      ],
+      "properties": {
+        "request_retention": {
+          "type": "number",
+          "minimum": 0.7,
+          "maximum": 0.99
+        },
+        "maximum_interval": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "generate": {
+      "type": "object",
+      "required": [
+        "default_n",
+        "type_mix"
+      ],
+      "properties": {
+        "default_n": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "type_mix": {
+          "type": "object",
+          "properties": {
+            "mc": {
+              "type": "number",
+              "minimum": 0
+            },
+            "cloze": {
+              "type": "number",
+              "minimum": 0
+            },
+            "short": {
+              "type": "number",
+              "minimum": 0
+            },
+            "long": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "review": {
+      "type": "object",
+      "required": [
+        "chunk_size"
+      ],
+      "properties": {
+        "chunk_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "serve": {
+      "type": "object",
+      "properties": {
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "host": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "ingest": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generate_after": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      }
+    },
+    "automation": {
+      "type": "object",
+      "properties": {
+        "review": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "idle_seconds": {
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 86400
+            }
+          }
+        },
+        "topup": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "min_ready": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            },
+            "n": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "cooldown_hours": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "rewrite_flagged": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

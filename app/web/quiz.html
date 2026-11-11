@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Study Quiz</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<style>
+  .form-grid select { max-width: 420px; }
+  .q-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+  .q-prompt { font-size: 1.08rem; margin-bottom: 18px; }
+  .q-prompt p:last-child { margin-bottom: 0; }
+  .options { display: grid; gap: 8px; }
+  .option { text-align: left; justify-content: flex-start; padding: 10px 14px; width: 100%; line-height: 1.4; }
+  .option .key { font-family: var(--mono); color: var(--muted); min-width: 1.4em; }
+  .option[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-wash); }
+  .option.correct { border-color: var(--good); background: var(--good-wash); }
+  .option.wrong { border-color: var(--bad); background: var(--bad-wash); }
+  .cloze { font-size: 1.08rem; line-height: 2.2; }
+  .cloze input { min-width: 12ch; }
+  .confidence { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .confidence .row button { min-width: 120px; justify-content: center; }
+  .verdict { font-weight: 600; padding: 8px 12px; border-radius: 8px; margin: 16px 0 12px; }
+  .verdict.good { background: var(--good-wash); color: var(--good); }
+  .verdict.bad { background: var(--bad-wash); color: var(--bad); }
+  .verdict.pending { background: var(--warn-wash); color: var(--warn); }
+  .checklist { list-style: none; padding: 0; margin: 0 0 14px; display: grid; gap: 6px; }
+  .checklist label { display: flex; gap: 10px; align-items: flex-start; color: var(--ink); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+  .checklist input { margin-top: 4px; }
+  .checklist .chip { margin-left: auto; white-space: nowrap; }
+  .progress { height: 4px; background: var(--surface-2); border-radius: 2px; margin-bottom: 18px; overflow: hidden; }
+  .progress > div { height: 100%; background: var(--accent); transition: width .2s; }
+  .flagbox { margin-top: 12px; padding: 12px; border: 1px dashed var(--line-strong); border-radius: 8px; }
+  .review-item { border-top: 1px solid var(--line); padding: 12px 0; }
+  .review-item:first-of-type { border-top: 0; }
+  .review-item.differs { border-left: 3px solid var(--warn); padding-left: 12px; }
+  .big-score { font-size: 2.4rem; font-weight: 650; line-height: 1; }
+  .kbd { font-family: var(--mono); font-size: 0.75rem; color: var(--muted); }
+</style>
+</head>
+<body>
+<main id="app" class="narrow"><p class="muted">Loading…</p></main>
+<script type="module" src="quiz.js"></script>
+</body>
+</html>

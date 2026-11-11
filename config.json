@@ -1,0 +1,47 @@
+{
+  "v": 1,
+  "schema_version": 1,
+  "streak_threshold": 10,
+  "session_size": 15,
+  "unseen_days": 14,
+  "mastered_stability_days": 21,
+  "fsrs": {
+    "request_retention": 0.9,
+    "maximum_interval": 365
+  },
+  "generate": {
+    "default_n": 20,
+    "type_mix": {
+      "mc": 0.35,
+      "cloze": 0.2,
+      "short": 0.3,
+      "long": 0.15
+    },
+    "model": null
+  },
+  "review": {
+    "chunk_size": 40,
+    "model": null
+  },
+  "serve": {
+    "port": 8765,
+    "host": "127.0.0.1"
+  },
+  "ingest": {
+    "model": null,
+    "generate_after": 15
+  },
+  "automation": {
+    "review": {
+      "enabled": true,
+      "idle_seconds": 120
+    },
+    "topup": {
+      "enabled": true,
+      "min_ready": 5,
+      "n": 10,
+      "cooldown_hours": 12
+    },
+    "rewrite_flagged": true
+  }
+}

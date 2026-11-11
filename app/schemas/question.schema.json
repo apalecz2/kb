@@ -1,0 +1,202 @@
+{
+  "$id": "question.schema.json",
+  "type": "object",
+  "required": [
+    "v",
+    "id",
+    "type",
+    "concepts",
+    "difficulty",
+    "prompt",
+    "explanation",
+    "source",
+    "created",
+    "generator"
+  ],
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^q-[0-9]{4,}$"
+    },
+    "type": {
+      "enum": [
+        "mc",
+        "cloze",
+        "short",
+        "long"
+      ]
+    },
+    "concepts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "difficulty": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3
+    },
+    "prompt": {
+      "type": "string",
+      "minLength": 1
+    },
+    "explanation": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source": {
+      "type": "string",
+      "pattern": "^notes/.+\\.md(#[a-z0-9-]+)?$"
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      }
+    },
+    "created": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "generator": {
+      "type": "string",
+      "minLength": 1
+    },
+    "options": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 6,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "answer": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "text": {
+      "type": "string",
+      "pattern": "___"
+    },
+    "accept": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "key_points": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/key_point"
+      }
+    },
+    "model_answer": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "mc"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "options",
+          "answer"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "cloze"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "text",
+          "accept"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "short"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "key_points",
+          "model_answer"
+        ],
+        "properties": {
+          "key_points": {
+            "minItems": 2,
+            "maxItems": 4
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "long"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "key_points",
+          "model_answer"
+        ],
+        "properties": {
+          "key_points": {
+            "minItems": 4,
+            "maxItems": 6
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "key_point": {
+      "type": "object",
+      "required": [
+        "point",
+        "concept"
+      ],
+      "properties": {
+        "point": {
+          "type": "string",
+          "minLength": 1
+        },
+        "concept": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

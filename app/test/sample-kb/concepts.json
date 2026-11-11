@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "concepts": [
+    { "id": "dns.record-types", "title": "DNS record types", "topic": "networking/dns",
+      "related": ["dns.ttl"], "note": "notes/networking/dns.md#record-types" },
+    { "id": "dns.ttl", "title": "DNS record TTL", "topic": "networking/dns",
+      "related": ["dns.caching", "dns.migration"], "note": "notes/networking/dns.md#ttl" },
+    { "id": "dns.caching", "title": "Resolver caching", "topic": "networking/dns",
+      "related": ["dns.ttl"], "note": "notes/networking/dns.md#resolver-caching" },
+    { "id": "dns.migration", "title": "Planning a DNS migration", "topic": "networking/dns",
+      "related": ["dns.ttl", "tls.certificates"], "note": "notes/networking/dns.md#planning-a-migration" },
+    { "id": "tls.handshake", "title": "TLS 1.3 handshake", "topic": "networking/tls",
+      "related": ["tls.certificates"], "note": "notes/networking/tls.md#handshake" },
+    { "id": "tls.certificates", "title": "Certificate validation", "topic": "networking/tls",
+      "related": ["tls.handshake", "dns.migration"], "note": "notes/networking/tls.md#certificates" }
+  ]
+}

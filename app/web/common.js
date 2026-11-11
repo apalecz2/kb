@@ -1,0 +1,122 @@
+// Page chrome shared by every page: top bar, live job indicator, toasts, small helpers.
+import { api, on } from './api.js';
+
+const NAV = [['quiz.html', 'Quiz'], ['dashboard.html', 'Dashboard'], ['library.html', 'Library'], ['activity.html', 'Activity'], ['settings.html', 'Settings']];
+const active = new Map(); // job id -> summary
+
+export function topbar(current) {
+  const el = document.createElement('header');
+  el.className = 'topbar';
+  el.innerHTML = `<a class="brand" href="quiz.html">Study KB</a>
+    <nav>${NAV.map(([href, label]) => `<a href="${href}"${href === current ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>
+    <a class="jobs-pill hidden" id="jobs-pill" href="activity.html" title="Background work"></a>`;
+  document.body.prepend(el);
+  const toasts = document.createElement('div');
+  toasts.id = 'toasts';
+  toasts.setAttribute('aria-live', 'polite');
+  document.body.append(toasts);
+
+  on('job', j => {
+    const was = active.get(j.id);
+    if (j.status === 'queued' || j.status === 'running') active.set(j.id, j);
+    else {
+      active.delete(j.id);
+      if (was || j.reason !== 'manual') notifyFinished(j);
+    }
+    renderPill();
+  });
+  on('open', async () => {
+    try { const { jobs } = await api.jobs(); active.clear(); for (const j of jobs) if (j.status === 'queued' || j.status === 'running') active.set(j.id, j); renderPill(); }
+    catch { /* offline; the stream retries */ }
+  });
+}
+
+function renderPill() {
+  const pill = document.getElementById('jobs-pill');
+  if (!pill) return;
+  const list = [...active.values()];
+  const running = list.find(j => j.status === 'running');
+  pill.classList.toggle('hidden', !list.length);
+  if (!list.length) return;
+  const label = running ? (running.progress ?? running.title) : `${list.length} queued`;
+  pill.innerHTML = `<span class="spinner" aria-hidden="true"></span>${escapeHtml(label)}${list.length > 1 ? ` <span class="muted">+${list.length - 1}</span>` : ''}`;
+}
+
+function notifyFinished(j) {
+  if (j.status === 'cancelled') return;
+  const ok = j.status === 'done';
+  const link = j.result?.draft_id ? `library.html?draft=${encodeURIComponent(j.result.draft_id)}`
+    : j.result?.source_id && j.kind !== 'ingest' ? `library.html?source=${encodeURIComponent(j.result.source_id)}` : `activity.html?job=${encodeURIComponent(j.id)}`;
+  toast(`${ok ? '✓' : '✗'} ${escapeHtml(ok ? j.summary ?? j.title : `${j.title} failed: ${j.error ?? ''}`)} <a href="${link}">${j.result?.draft_id ? 'Review draft' : 'Details'}</a>`, ok ? 'good' : 'bad');
+}
+
+export function toast(html, kind = '') {
+  const box = document.getElementById('toasts');
+  if (!box) return;
+  const t = document.createElement('div');
+  t.className = `toast ${kind}`;
+  t.innerHTML = `<div>${html}</div><button class="ghost small" aria-label="Dismiss">✕</button>`;
+  t.querySelector('button').addEventListener('click', () => t.remove());
+  box.append(t);
+  setTimeout(() => t.remove(), kind === 'bad' ? 15000 : 8000);
+}
+
+/** Jobs currently queued or running, as last reported by the server. */
+export const activeJobs = () => [...active.values()];
+
+/** Run the page; show any error in place of the page. */
+export async function boot(fn) {
+  const app = document.getElementById('app');
+  try { await fn(app); }
+  catch (e) { console.error(e); showFatal(e); }
+}
+
+export function showFatal(e) {
+  document.getElementById('app').innerHTML = `<div class="banner bad"><b>Something went wrong.</b> ${escapeHtml(e.message)}</div>`;
+}
+
+export function issuesBanner(errors) {
+  if (!errors?.length) return '';
+  return `<div class="banner warn"><details><summary>${errors.length} problem${errors.length > 1 ? 's' : ''} in the knowledge base. Affected questions or events are skipped. <a href="activity.html#validation">Details</a></summary>
+    <ul>${errors.slice(0, 30).map(i => `<li>${escapeHtml(i)}</li>`).join('')}</ul></details></div>`;
+}
+
+export function escapeHtml(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+export const pct = x => (x == null ? '–' : `${Math.round(x * 100)}%`);
+export const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
+
+/** Link to a note anchor, e.g. notes/networking/dns.md#ttl */
+export function noteHref(note) {
+  const [path, anchor] = note.split('#');
+  return `note.html?path=${encodeURIComponent(path)}${anchor ? '#' + anchor : ''}`;
+}
+
+export function timeAgo(ts) {
+  const s = (Date.now() - Date.parse(ts)) / 1000;
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+export function localGet(key, fallback) {
+  try { const v = localStorage.getItem(key); return v == null ? fallback : JSON.parse(v); } catch { return fallback; }
+}
+export function localSet(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* per-device convenience only */ }
+}
+
+/** Disable a button while an async action runs; show errors as a toast. */
+export function action(button, fn) {
+  button.addEventListener('click', async e => {
+    e.preventDefault();
+    if (button.disabled) return;
+    button.disabled = true;
+    try { await fn(e); }
+    catch (err) { toast(`✗ ${escapeHtml(err.message)}${err.details ? `<ul class="small">${err.details.slice(0, 8).map(d => `<li>${escapeHtml(d)}</li>`).join('')}</ul>` : ''}`, 'bad'); }
+    finally { if (button.isConnected) button.disabled = false; }
+  });
+}

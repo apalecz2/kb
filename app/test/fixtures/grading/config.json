@@ -1,0 +1,29 @@
+{
+  "v": 1,
+  "schema_version": 1,
+  "streak_threshold": 2,
+  "session_size": 15,
+  "unseen_days": 14,
+  "mastered_stability_days": 21,
+  "fsrs": {
+    "request_retention": 0.9,
+    "maximum_interval": 365
+  },
+  "generate": {
+    "default_n": 20,
+    "type_mix": {
+      "mc": 0.35,
+      "cloze": 0.2,
+      "short": 0.3,
+      "long": 0.15
+    },
+    "model": null
+  },
+  "review": {
+    "chunk_size": 40,
+    "model": null
+  },
+  "serve": {
+    "port": 8765
+  }
+}

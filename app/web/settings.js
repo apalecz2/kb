@@ -1,0 +1,79 @@
+// Settings: edit config.json. The server validates against app/schemas/config.schema.json.
+import { topbar, boot, escapeHtml as h, action, toast } from './common.js';
+import { api } from './api.js';
+
+topbar('settings.html');
+
+// [path, label, kind, hint, attrs]
+const GROUPS = [
+  ['Quizzing', [
+    ['session_size', 'Questions per session', 'int', '', { min: 1, max: 200 }],
+    ['streak_threshold', 'Streak threshold', 'int', 'Answers in a day for it to count toward the streak.', { min: 1 }],
+    ['unseen_days', 'Repeat after (days)', 'int', 'A question is not asked again within this many days unless you missed it.', { min: 0 }],
+    ['mastered_stability_days', 'Mastered at (days)', 'num', 'FSRS stability at which a concept counts as mastered.', { min: 1 }],
+    ['fsrs.request_retention', 'Target recall', 'num', 'FSRS schedules reviews so recall stays around this (0.7 to 0.99).', { min: 0.7, max: 0.99, step: 0.01 }],
+    ['fsrs.maximum_interval', 'Longest interval (days)', 'int', '', { min: 1 }],
+  ]],
+  ['Automation', [
+    ['automation.review.enabled', 'Grade automatically', 'bool', 'Claude grades written answers when a session ends, or after the idle time below.'],
+    ['automation.review.idle_seconds', 'Idle time (seconds)', 'int', 'Grade pending answers after this long without a new answer, e.g. if you close the tab.', { min: 5 }],
+    ['automation.topup.enabled', 'Top up questions', 'bool', 'After a session, generate questions for any topic you studied that is running low.'],
+    ['automation.topup.min_ready', 'Top up below', 'int', 'Ready (unseen) questions per topic.', { min: 1 }],
+    ['automation.topup.n', 'Questions per top-up', 'int', '', { min: 1, max: 100 }],
+    ['automation.topup.cooldown_hours', 'Cooldown (hours)', 'num', 'At most one automatic generate per topic in this window.', { min: 0 }],
+    ['automation.rewrite_flagged', 'Rewrite flagged questions', 'bool', 'Flagged questions in a topic you studied are rewritten after the session.'],
+  ]],
+  ['Claude', [
+    ['generate.default_n', 'Questions per generate', 'int', '', { min: 1, max: 100 }],
+    ['generate.type_mix.mc', 'Mix: multiple choice', 'num', 'Relative weights; they don\'t need to sum to 1.', { min: 0, step: 0.05 }],
+    ['generate.type_mix.cloze', 'Mix: fill in', 'num', '', { min: 0, step: 0.05 }],
+    ['generate.type_mix.short', 'Mix: short answer', 'num', '', { min: 0, step: 0.05 }],
+    ['generate.type_mix.long', 'Mix: explain', 'num', '', { min: 0, step: 0.05 }],
+    ['ingest.generate_after', 'Questions after ingest', 'int', 'Default for "then generate" when approving a draft.', { min: 0, max: 100 }],
+    ['review.chunk_size', 'Answers per grading call', 'int', '', { min: 1, max: 200 }],
+    ['review.model', 'Grading model', 'model', 'Empty uses your Claude Code default. e.g. claude-sonnet-5-5 is cheaper for grading.'],
+    ['generate.model', 'Question model', 'model', ''],
+    ['ingest.model', 'Ingest model', 'model', 'Ingesting benefits most from the strongest model.'],
+  ]],
+  ['Server', [
+    ['serve.port', 'Port', 'int', 'Takes effect when the server restarts.', { min: 1, max: 65535 }],
+    ['serve.host', 'Listen on', 'text', '127.0.0.1 for this machine only; 0.0.0.0 for your network (a token is then required).'],
+  ]],
+];
+
+const getPath = (o, p) => p.split('.').reduce((x, k) => x?.[k], o);
+function setPath(o, p, v) {
+  const keys = p.split('.');
+  let x = o;
+  for (const k of keys.slice(0, -1)) x = x[k] ??= {};
+  if (v === undefined) delete x[keys.at(-1)]; else x[keys.at(-1)] = v;
+}
+
+boot(async app => {
+  const { config, automation_defaults } = await api.config();
+  const value = p => getPath(config, p) ?? (p.startsWith('automation.') ? getPath({ automation: automation_defaults }, p) : undefined);
+  const field = ([p, label, kind, hint, attrs = {}]) => {
+    const id = `f-${p.replace(/\./g, '-')}`;
+    const v = value(p);
+    const a = Object.entries(attrs).map(([k, x]) => `${k}="${x}"`).join(' ');
+    const input = kind === 'bool' ? `<input type="checkbox" id="${id}" ${v ? 'checked' : ''}>`
+      : kind === 'int' || kind === 'num' ? `<input type="number" id="${id}" value="${h(v ?? '')}" ${kind === 'int' ? 'step="1"' : ''} ${a}>`
+      : `<input type="text" id="${id}" value="${h(v ?? '')}" placeholder="${kind === 'model' ? 'default' : ''}">`;
+    return `<label for="${id}">${h(label)}</label>${input}${hint ? `<span class="hint small muted">${h(hint)}</span>` : ''}`;
+  };
+  app.innerHTML = `<h1>Settings</h1><p class="muted small">Saved to <code>config.json</code>.</p>
+    <form id="form">${GROUPS.map(([title, fields]) => `<section class="card"><fieldset><legend>${h(title)}</legend><div class="form-grid">${fields.map(field).join('')}</div></fieldset></section>`).join('')}
+    <div class="row" style="margin-top:16px"><button class="primary" id="save">Save</button></div></form>`;
+  action(app.querySelector('#save'), async () => {
+    const next = structuredClone(config);
+    for (const [, fields] of GROUPS) for (const [p, , kind] of fields) {
+      const el = app.querySelector(`#f-${p.replace(/\./g, '-')}`);
+      if (kind === 'bool') setPath(next, p, el.checked);
+      else if (kind === 'int' || kind === 'num') { if (el.value !== '') setPath(next, p, Number(el.value)); }
+      else if (kind === 'model') setPath(next, p, el.value.trim() || null);
+      else if (el.value.trim()) setPath(next, p, el.value.trim());
+    }
+    await api.saveConfig(next);
+    toast('✓ Saved.', 'good');
+  });
+});

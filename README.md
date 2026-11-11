@@ -1,0 +1,500 @@
+# Study knowledge base
+
+A personal study system that runs on your machine. Add material (book PDFs, documentation,
+Wikipedia articles, video transcripts, your own notes) and Claude turns it into cited notes and
+concepts, which you approve. From those it writes quiz questions. You quiz yourself; Claude grades
+your written answers in the background, and FSRS spaced repetition decides what comes up next.
+A dashboard shows streaks, accuracy, calibration and a concept graph.
+
+Everything is plain files in this folder. The server reads and writes them; it holds no other
+state, so you can read, back up or version the folder like any other.
+
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [The study loop](#the-study-loop)
+- [Adding material](#adding-material)
+- [Questions](#questions)
+- [Taking a quiz](#taking-a-quiz)
+- [Grading](#grading)
+- [Dashboard](#dashboard)
+- [Activity and settings](#activity-and-settings)
+- [Using it from your phone](#using-it-from-your-phone)
+- [Command line](#command-line)
+- [Working in a Claude Code session](#working-in-a-claude-code-session)
+- [How it fits together](#how-it-fits-together)
+- [Starting over](#starting-over)
+- [Troubleshooting](#troubleshooting)
+
+## Requirements
+
+- **Node.js 18.17 or later.** There are no npm dependencies to install.
+- **Claude Code**, installed and logged in (`claude` on your PATH; run `claude` once to log in).
+  All Claude work goes through `claude -p`, so it uses your Claude Code login and plan. No API
+  key is needed.
+- Any modern browser.
+- Optional, for some source types:
+  - `pdftotext` (poppler, `brew install poppler`): faster, cheaper PDF ingests. Without it,
+    Claude reads PDFs directly.
+  - `yt-dlp` (`brew install yt-dlp`): downloads YouTube captions. Without it, paste the transcript.
+  - `git`: GitHub documentation sources.
+  - `man`: man page sources.
+
+The Library page shows which of these it found.
+
+## Quick start
+
+```sh
+cd kb
+npm start            # starts the server and opens http://localhost:8765/
+```
+
+`npm run serve` starts it without opening a browser. Stop it with Ctrl+C.
+
+The knowledge base starts empty. Open **Library**, add a source and ingest it to get your first
+notes and questions.
+
+## The study loop
+
+1. **Library → Add a source.** Upload a PDF, paste text, or point it at a web page, Wikipedia
+   article, YouTube video, GitHub docs folder or man page.
+2. **Ingest.** Claude reads the source and drafts notes and concepts. Big sources are planned
+   into parts first (one chapter or doc section at a time).
+3. **Review the draft and approve it.** Nothing is added to the knowledge base until you do.
+   Approving can also generate the first questions.
+4. **Quiz.** Answer, rate your confidence, see the answer, self-grade written answers.
+5. **Claude grades written answers** as soon as the session ends. Feedback appears on the
+   summary screen within a minute or so.
+6. **Repeat daily.** Due concepts come back on an FSRS schedule. Topics running low on fresh
+   questions are topped up automatically, and flagged questions are rewritten.
+
+The top bar shows background work as it happens (for example, "Grading 3 answers"). You get a
+notification when a job finishes, with a link to its result.
+
+## Adding material
+
+Open **Library**. Every source is saved under `sources/<id>/` exactly as retrieved, along with
+the text extracted from it. It is registered in `sources.json` with where it came from, its
+version and when it was retrieved, so notes can cite it precisely and you can check them later.
+
+### Source types
+
+| Tab | Input | What is saved |
+| --- | --- | --- |
+| **File** | PDF, Markdown, text, saved HTML, or a VTT/SRT transcript (drag and drop) | The original file. For PDFs, also `text.md` with `<!-- page N -->` markers, so notes can cite pages |
+| **Paste text** | Any text, optionally with the URL it came from | The text as-is. Markdown headings are kept |
+| **Web page** | One or more URLs, one per line. `llms.txt` and `.md` URLs work too | Each page's HTML plus a Markdown conversion of its main content (menus and footers dropped) |
+| **Wikipedia** | An article URL or title | The article text via the Wikipedia API, pinned to its **revision id**. Reference sections are dropped |
+| **YouTube** | A video URL, or a URL plus a pasted transcript | Captions (manual preferred, otherwise auto-generated) as text with `[mm:ss]` markers |
+| **GitHub docs** | `owner/repo`, a folder and optionally a branch or tag | Only the documentation files (`.md`, `.mdx`, `.rst`, `.txt`, `.adoc`) in that folder, pinned to the **commit**, plus an index |
+| **Man page** | A page name and optional section | The page as rendered on this machine, so it matches your installed version |
+
+For documentation, the project's own repository is usually the cleanest source:
+
+| Docs | Repository | Folder |
+| --- | --- | --- |
+| React | `reactjs/react.dev` | `src/content/learn` or `src/content/reference` |
+| Git | `git/git` | `Documentation` |
+| Linux kernel | `torvalds/linux` | `Documentation/<area>` |
+| MDN | `mdn/content` | `files/en-us/web/<area>` |
+
+For command-line tools, man pages are often best.
+
+Common fields:
+
+- **Title**: taken from the source when left empty.
+- **Trust**: *primary* (the authority: official docs, the book you're studying), *reference*
+  (trustworthy summaries such as Wikipedia), *secondary* (transcripts, blogs, your own notes).
+  It defaults by kind. Notes prefer higher-trust sources when they disagree.
+- **Topic**: where the notes go, e.g. `tools/git` or `databases/replication`. Optional: leave it
+  empty and Claude chooses when it ingests (see [Topics](#topics)).
+- **Then**: *Just add it*, *Plan parts* (books, doc sets) or *Ingest it now*.
+
+### Planning big sources
+
+On a source's page, **Plan parts** has Claude read the table of contents (or the file index of a
+doc set) and split the source into parts small enough for one careful ingest each. That is
+usually one chapter or doc section, roughly 3 to 15 concepts. You can give it a goal
+("interview prep", "just the replication chapters"). Each part gets an **Ingest** button and is
+marked *ingested* once you approve its draft.
+
+### Ingesting
+
+On the source's page, choose a topic and optionally describe what to cover ("Chapter 5, pages
+151 to 197", "files/branching.md and files/merging.md"), then click **Draft notes**. Claude:
+
+- reads the source (read-only; it can't write anything);
+- writes notes organised by concept, each claim cited like `[@ddia p. 354]` or
+  `[@time-to-live-wikipedia §IP packets]`;
+- proposes concepts and links them to related concepts, including existing ones in other topics;
+- reports what it covered and anything it didn't get to.
+
+The server merges this into a copy of the knowledge base and checks the whole result: IDs,
+anchors, citations, references, and that no existing heading was lost. If anything is wrong, it
+sends the problems back to Claude once to fix.
+
+### Topics
+
+Every topic field (adding a source, a source's Ingest form, the "ingest selected together" bar)
+is optional. **Leave it empty and Claude chooses**, following the "Choosing topics" rules in
+`CLAUDE.md`:
+
+- **Shape:** `<area>/<subject>`, such as `networking/dns`, `cloud/gcp` or `tools/linux`. A third
+  segment is used only for a large subject's major part.
+- **Reuse first:** an existing topic when the material is the same subject, an existing area when
+  it is the same field. A narrower aspect becomes a note inside the topic, not a new topic.
+- **Areas** come from a fixed list (networking, security, databases, cloud, devops, tools,
+  project-management, …) or the ones you already use. Products are subjects, not areas:
+  `devops/docker`, not `docker/…`.
+- **Subjects name the subject**, not the source or an aspect: never `…/pro-git`, `…/setup` or
+  `…/questions`.
+- **Few topics:** one ingest may write to several topics when its sources cover different
+  subjects, but a side subject with a concept or two goes in the nearest broader topic.
+
+The server enforces the mechanical rules (shape, depth, allowed areas, no aspect or document
+words). When Claude breaks one, the problems go back to it to fix before you see the draft. It
+also warns when a new topic looks like an existing one ("new topic devops/gits looks like existing
+tools/git"). The draft lists each topic it writes to, marked **new topic** where it creates one;
+to move something, ask Claude to revise ("put the Linux material under operating-systems/linux").
+A topic you type yourself is used as given. Existing topics are never renamed, even ones older
+than these rules.
+
+"Plan parts" also suggests a topic by the same rules. The Ingest form shows it pre-filled, and you
+can clear it to let Claude decide at ingest time.
+
+### Ingesting related sources together
+
+When several sources cover the same ground (two articles on one subject, a book chapter plus its
+Wikipedia page, a video plus its slides), ingest them in **one pass**:
+
+- In **Library → Sources**, tick them, choose a topic and click **Draft notes from N sources**.
+- Or, on a source's page, open **Together with** and tick the others.
+
+One Claude call reads them all and writes a single set of notes:
+
+- Material the sources share becomes one concept, citing every source that supports it
+  (`[@a §Caching] [@b p. 12]`).
+- What only one source covers is kept and cited to that source.
+- Disagreements are kept as `> Conflict:` blocks.
+
+Each new concept records only the sources its own section cites, so *Quiz this source* stays
+accurate. The draft shows a **From** column for this, and every source's history notes the
+others it was ingested with.
+
+Every ingest, combined or not, gives Claude the topic's existing notes and tells it to add only
+what they don't already say. A second, similar source therefore adds its new material (as new
+concepts, or new lines and citations in existing sections) without restating what's there. You
+can also re-include an already-ingested source as context.
+
+### Reviewing a draft
+
+A link to the draft appears when it's ready (also listed under **Drafts to review**). It shows:
+
+- **New concepts**, with their related links (↔ marks a link to another topic). Untick any you
+  don't want.
+- **Links added to existing concepts**, e.g. when a Wikipedia article enriches a concept from a
+  book.
+- **Each note**, rendered, marked as a new note or an update to an existing one.
+- Any **problems** (approval is blocked until they're fixed) and **warnings**.
+
+Then do one of:
+
+- **Approve and add**: writes the notes and concepts. You can also generate N questions straight
+  away (default `ingest.generate_after`).
+- **Ask Claude to revise**: describe what to change. A new draft replaces this one.
+- **Discard**.
+
+### Mixing sources
+
+Concepts and questions remember their sources:
+
+- A concept lists the sources that introduced or enriched it.
+- A question gets `sources` from the citations in the note section it was written from.
+
+So you can study a book's concepts with Wikipedia filling in the detail and still **quiz just the
+book**: use the source's **Quiz this source** button, or the *One source* scope. That only asks
+questions grounded in that source. The source page can also generate questions only from that
+source's material.
+
+A source can be removed only while nothing refers to it.
+
+## Questions
+
+### Generating
+
+- **Library → Topics** lists each topic's concepts, active questions, questions *ready* (not seen
+  in the last `unseen_days`) and flagged questions, with a **Generate** button.
+- The quiz start screen offers the same button when a session would come up short.
+- After approving a draft, if you asked for it.
+
+Claude reads the topic's notes (read-only) and writes questions in the configured type mix,
+favouring concepts with the fewest questions and avoiding duplicates. Every question is checked
+against the schema, its concepts and its note anchor before it's added. The Activity page lists
+anything rejected, with reasons.
+
+### Automatic top-up and rewrites
+
+After each session, for every topic you studied:
+
+- if fewer than `automation.topup.min_ready` questions are ready, the server generates
+  `automation.topup.n` more;
+- if questions in it were flagged, the same run rewrites them, and the originals are retired.
+
+Each topic is topped up at most once per `automation.topup.cooldown_hours`. Both can be turned
+off in **Settings**.
+
+### Question types
+
+| Type | You do | Graded by |
+| --- | --- | --- |
+| Multiple choice | Pick one of four | The server, instantly. Final |
+| Fill in the blank | Type the missing term | The server, instantly, ignoring case, punctuation and a leading "a/an/the". If you think a mismatch is right (a synonym, say), send it to Claude |
+| Short answer | A few sentences | You tick the key points you covered (provisional), then Claude grades it |
+| Explain | A longer explanation | Same, plus an overall comment from Claude |
+
+## Taking a quiz
+
+### Start screen
+
+- **Reviewed since last time**: Claude's grades that arrived after you left, with your answer.
+  **Dismiss** hides them.
+- **Scope**:
+  - *All topics*: interleaved.
+  - *One topic*: includes subtopics.
+  - *One concept + related*: the concept and its graph neighbours.
+  - *One source*: questions grounded in that source.
+- **Questions**: session size (`session_size`).
+- A preview of concepts in scope, due and new concepts, and questions ready. If the session would
+  be short, there's a button to generate more.
+- **Due by topic**, with quiz links.
+
+Pages accept a scope in the URL, e.g. `quiz.html?scope=topic:networking/dns`,
+`?scope=concept:dns.ttl` or `?scope=source:ddia`. The dashboard and Library link this way.
+
+### How a session is chosen
+
+1. Concepts that are **due**, most overdue first.
+2. Concepts you've tested, **lowest recall** first.
+3. **New** concepts.
+
+Each gets a question you haven't seen in `unseen_days`, unless you missed it last time. If the
+session still isn't full, concepts get a second question. In *All topics*, topics alternate.
+
+### Answering
+
+1. **Answer first**: nothing is revealed until you do.
+2. **Rate your confidence**: *Guessing*, *Fairly sure* or *Certain*. This feeds scheduling and
+   calibration.
+3. **See the answer** with an explanation of why. For written answers, tick the key points you
+   covered, then **Save self-grade**.
+4. **Next**.
+
+Each answer is saved as soon as it's graded, so closing the tab mid-session loses nothing.
+Pending written answers are still graded after `automation.review.idle_seconds`.
+
+**⚑ Flag** reports a wrong, ambiguous or badly written question. It isn't asked again until it's
+rewritten. **End session** goes to the summary.
+
+| Key | Action |
+| --- | --- |
+| `A`–`F` | Choose a multiple choice option |
+| `1` `2` `3` | Confidence |
+| `Enter` in a fill-in box | Move to confidence |
+| `⌘/Ctrl + Enter` in a written answer | Move to confidence |
+| `Enter` | Next question, once saved |
+
+### Summary
+
+Your score (provisional until Claude has graded), concepts to revisit with links to their notes,
+every question with its grade, and **Claude's feedback** on each written answer. The feedback
+appears on this screen as soon as grading finishes.
+
+## Grading
+
+When a session ends, every pending written answer is sent to Claude in **one call** (batches of
+`review.chunk_size`). Claude gets no tools. For each answer it reports which key points you hit,
+writes one sentence for each miss, and adds a comment on long answers. **It never sets the
+score**: the server computes points hit ÷ total points. Invalid replies are retried once;
+anything still invalid stays pending for the next run.
+
+**Claude's grade is final** and replaces your self-grade in stats and scheduling. The feedback
+shows your answer, each point hit (✓) or missed (✗), where you and Claude disagree, and Claude's
+notes. If the rubric itself is wrong, flag the question.
+
+To grade right away, use **Grade now** (quiz start screen or dashboard) or **Activity → Grade
+pending answers**.
+
+### Scheduling
+
+Each concept has an FSRS card, rebuilt by replaying the whole log on load. For each concept a
+question tests, its share of the key points gives a result:
+
+| Result for the concept | Guessing | Fairly sure | Certain |
+| --- | --- | --- | --- |
+| Missed (below 50%) | Again | Again | Again |
+| Partial | Hard | Hard | Hard |
+| Full | Hard | Good | Easy |
+
+So a correct guess still comes back soon. A concept counts as *mastered* once its stability
+reaches `mastered_stability_days`.
+
+## Dashboard
+
+| Panel | Shows |
+| --- | --- |
+| Header | Current and best streak, today's answers against the streak threshold, due today and due now, pending reviews (with **Grade now**) |
+| Activity | Heatmap of answers per day for the last 12 months |
+| Accuracy | Weekly average score per topic (final grades only), with a table view |
+| Topic mastery | Concepts new, learning and mastered per topic, plus average recall |
+| Calibration | How often your self-grade matched Claude's, and your accuracy at each confidence level |
+| Weakest concepts | Lowest recall first, each with **Quiz this** |
+| Concept graph | Concepts grouped by topic and linked by `related`. Colour is recall, size is attempts, grey is untested. Click a concept for its history and to quiz it with its neighbours |
+
+A day counts toward the streak once you've answered `streak_threshold` questions (local time).
+The dashboard updates itself when grading finishes.
+
+Notes open in a built-in viewer at the right heading. Citations link to their source, and chips
+let you quiz each concept.
+
+## Activity and settings
+
+**Activity** lists every background job (adding sources, planning, ingesting, generating,
+grading) with its status, duration, Claude usage as reported by the CLI, and a log that includes
+which files Claude read. Queued or running jobs can be cancelled. Jobs run one Claude call at a
+time; downloads run alongside. The page also shows **validation** results.
+
+**Settings** edits `config.json`:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `session_size` | 15 | Questions per session |
+| `streak_threshold` | 10 | Answers per day for a streak day |
+| `unseen_days` | 14 | Don't repeat a question within this many days (unless missed) |
+| `mastered_stability_days` | 21 | Stability for "mastered" |
+| `fsrs.request_retention` | 0.9 | Target recall |
+| `fsrs.maximum_interval` | 365 | Longest interval in days |
+| `automation.review.enabled` | true | Grade automatically after sessions |
+| `automation.review.idle_seconds` | 120 | Grade pending answers after this long without new ones |
+| `automation.topup.enabled` | true | Top up topics after sessions |
+| `automation.topup.min_ready` / `n` / `cooldown_hours` | 5 / 10 / 12 | When, how many, how often |
+| `automation.rewrite_flagged` | true | Rewrite flagged questions after sessions |
+| `generate.default_n` | 20 | Questions per manual generate |
+| `generate.type_mix` | 35/20/30/15 | Relative weights of mc/cloze/short/long |
+| `ingest.generate_after` | 15 | Default questions to generate after approving a draft |
+| `review.chunk_size` | 40 | Answers per grading call |
+| `review.model`, `generate.model`, `ingest.model` | null | Model for each task; `null` uses your Claude Code default |
+| `serve.port`, `serve.host` | 8765, 127.0.0.1 | Where the server listens (restart to apply) |
+
+A cheaper model is usually fine for grading. Ingesting benefits most from the strongest one.
+
+## Using it from your phone
+
+Pages work at phone width. To reach them from another device:
+
+- **Same network**: `node app/cli.js serve --host 0.0.0.0`. Anything not on localhost requires an
+  **access token**. One is generated into `.kb-token` (or set `KB_TOKEN`), and the server prints
+  a sign-in link such as `http://192.168.1.20:8765/login?token=…`. Open it once on the phone; a
+  cookie keeps you signed in.
+- **Anywhere**: run the server on an always-on machine with Claude Code logged in, and expose it
+  with a tunnel, e.g. `cloudflared tunnel --url http://localhost:8765`. Set `KB_TOKEN` so the
+  token is required even though the server listens on localhost.
+
+The server also refuses write requests from other websites (Origin check), and every file path
+it accepts is confined to this folder.
+
+## Command line
+
+```sh
+npm start                                   # serve and open the browser
+npm run serve                               # serve only
+npm run validate                            # check every file; exits 1 on errors
+npm test                                    # core fixtures + server tests (no Claude calls)
+
+node app/cli.js serve [--port N] [--host H] [--open]
+node app/cli.js review [--dry-run]          # grade pending answers now
+node app/cli.js generate <topic> [n] [--source ID] [--dry-run]
+node app/cli.js validate
+```
+
+Every command takes `--root DIR` (or `KB_ROOT`) to use a knowledge base folder other than the one
+containing `app/`. That way you can keep the code and your data apart. `review` and `generate`
+run the same code as the server's jobs, which is handy for scripting. `--dry-run` prints the
+prompt without calling Claude.
+
+## Working in a Claude Code session
+
+You can still work on the knowledge base in an interactive Claude Code session, for example
+hand-written questions or reorganising notes. `CLAUDE.md` holds the rules every Claude run
+follows: formats, citations, boundaries, question and grading rules. After any change, run
+`npm run validate` and fix what it reports. The server picks up changed files on its next
+request.
+
+## How it fits together
+
+```
+kb/
+  CLAUDE.md            rules for every Claude run
+  config.json          settings
+  sources.json         source registry
+  sources/<id>/        originals and extracted text, never edited
+  notes/               markdown notes, by topic
+  concepts.json        concept registry (the graph)
+  questions/pool.jsonl questions, append only
+  log/attempts.jsonl   attempts, reviews, flags, retirements, append only
+  log/jobs.jsonl       finished background jobs
+  drafts/              ingest drafts awaiting approval
+  derived/             state.json and stats.json, rebuilt from the log; safe to delete
+  app/
+    cli.js             entry point
+    core/              pure logic shared by server and browser: grading, FSRS scheduling,
+                       log replay, session building, validation, markdown
+    server/            HTTP API, jobs, automation, Claude runner, source fetchers, tasks
+    web/               pages (quiz, dashboard, library, activity, settings, note)
+    schemas/           JSON Schemas for every file format
+    prompts/           prompt templates for each Claude task
+    test/              fixtures, server tests, a fake claude CLI
+```
+
+Principles:
+
+- **The folder is the source of truth.** Every file is plain JSON, JSONL or Markdown with a
+  schema in `app/schemas/`. The log is append-only, and everything computed (schedules, stats,
+  streaks) is replayed from it, so changing a rule never loses history.
+- **Claude writes content, code writes state.** Claude runs are read-only and return structured
+  output. The server validates everything before writing it, computes scores itself, and assigns
+  IDs.
+- **One implementation of the rules.** `app/core/` holds grading, scheduling, replay, selection
+  and validation as pure functions. The server uses them, and the browser imports the same files
+  (for instant cloze feedback and note rendering). The fixtures in `app/test/fixtures/` pin their
+  behaviour, so a port to another language can use them as its test suite.
+- **One module touches the folder** (`app/server/repo.js`): path checks, atomic writes, one write
+  lock.
+
+To add a source type, add a handler in `app/server/sources/acquire.js` and a tab in
+`app/web/library.js`. To add a question type, add it to `question.schema.json`, a renderer in
+`quiz.js`, and its rule in `core/grade.js`.
+
+## Starting over
+
+To wipe your study data, stop the server, then:
+
+1. Delete everything under `notes/`, `sources/` and `drafts/`.
+2. Set `concepts.json` to `{ "v": 1, "concepts": [] }` and `sources.json` to `{ "v": 1, "sources": [] }`.
+3. Empty `questions/pool.jsonl`, `log/attempts.jsonl` and `log/jobs.jsonl`, and delete `derived/`.
+4. Run `npm run validate`.
+
+This erases your answer history, which is otherwise never edited. The tests use their own small
+DNS/TLS knowledge base in `app/test/sample-kb/`, so they are unaffected.
+
+## Troubleshooting
+
+| Problem | Fix |
+| --- | --- |
+| "The `claude` CLI is not on PATH" | Install Claude Code, run `claude` once to log in, restart the server |
+| A job failed | Activity shows the error and log. Claude errors (rate limits, timeouts) are safe to retry; nothing was written |
+| Port in use | Another server is running, or use `--port` |
+| "N problems in the knowledge base" banner | Activity → Validation lists them. Invalid questions and events are skipped until fixed |
+| A draft has problems | Ask Claude to revise it (you can describe the fix), or discard it |
+| PDF ingest is slow or misses pages | Install `pdftotext` and re-add the PDF. Scanned PDFs without a text layer need OCR first |
+| YouTube "no English captions" | Paste the transcript into the YouTube tab instead |
+| Web page text is messy | Prefer the docs' repository (GitHub docs), an `llms.txt` URL, or paste the text |
+| Signed out on the phone | Open the sign-in link again; the token is in `.kb-token` |
