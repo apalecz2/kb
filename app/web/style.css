@@ -58,6 +58,9 @@ p { margin: 0 0 0.75em; }
 .topbar nav a[aria-current="page"] { background: var(--surface-2); color: var(--ink); }
 .jobs-pill { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; font-size: 0.82rem; color: var(--ink-2); text-decoration: none; background: var(--surface-2); border-radius: 99px; padding: 3px 12px; max-width: 46ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .spinner { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--accent); animation: spin 0.9s linear infinite; flex: none; }
+.limit-pill { background: var(--warn-wash); color: var(--warn); }
+.limit-pill.bad { background: var(--bad-wash); color: var(--bad); }
+.topbar .jobs-pill { margin-left: 0; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; border-top-color: var(--accent); } }
 

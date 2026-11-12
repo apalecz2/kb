@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "topics": {
+    "scrum": {
+      "priority": "low"
+    },
+    "it/remote-desktop": {
+      "priority": "low"
+    }
+  },
+  "concepts": {}
+}

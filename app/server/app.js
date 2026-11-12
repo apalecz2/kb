@@ -10,6 +10,7 @@ import { generate } from './tasks/generate.js';
 import { ingest, plan } from './tasks/ingest.js';
 import { acquire } from './sources/acquire.js';
 import { registerApi } from './api.js';
+import { Usage } from './usage.js';
 
 /**
  * @param {object} o
@@ -32,11 +33,15 @@ export async function createApp({ root, token = null, claude = runClaude }) {
   const store = new Store(repo);
   await store.snapshot(); // fail fast on an unreadable config or concepts file
 
-  const jobs = new Jobs(repo);
+  // Usage limits: Claude jobs wait while a limit is in force and resume when it resets.
+  const usage = new Usage(repo);
+  await usage.load();
+  const jobs = new Jobs(repo, { gate: lane => (lane === 'claude' ? usage.pausedUntil() : null), onRateLimited: e => usage.rejected(e) });
   await jobs.load();
-  const env = { store, claude, jobs };
+  const withLimits = opts => claude({ ...opts, onRateLimit: info => usage.record(info) });
+  const env = { store, claude: withLimits, jobs };
   const titleOf = {
-    review: () => 'Grade pending answers',
+    review: p => (p.disputes ? 'Re-grade a disputed answer' : p.since ? `Re-grade written answers since ${p.since.slice(0, 10)}` : 'Grade pending answers'),
     generate: p => `Generate ${p.n ?? ''} questions for ${p.topic}${p.source ? ` from ${p.source}` : ''}`.replace('  ', ' '),
     ingest: p => `${p.revise ? 'Revise draft' : 'Ingest'} ${(p.source_ids ?? [p.source_id]).join(' + ')}${p.part ? ` (${p.part})` : ''}`,
     plan: p => `Plan parts for ${p.source_id}`,
@@ -49,7 +54,8 @@ export async function createApp({ root, token = null, claude = runClaude }) {
   jobs.register('acquire', { lane: 'io', title: titleOf.acquire, run: ctx => acquire(ctx, env) });
   jobs.on('job', j => hub.broadcast('job', j));
 
-  const automation = new Automation({ store, jobs });
+  const automation = new Automation({ store, jobs, usage });
+  usage.on('change', st => { hub.broadcast('usage', st); if (!st.paused_until) jobs.resume(); });
   // A finished ingest that produced a draft, or a source that was added, may want follow-up work.
   jobs.on('finished', j => {
     if (j.status !== 'done') return;
@@ -58,11 +64,11 @@ export async function createApp({ root, token = null, claude = runClaude }) {
   });
 
   const router = new Router();
-  registerApi(router, { store, jobs, automation, hub });
+  registerApi(router, { store, jobs, automation, hub, usage });
   const server = createHttpServer(router, { token });
 
   return {
-    store, jobs, automation, hub, server,
+    store, jobs, automation, hub, server, usage,
     async listen(port, host = '127.0.0.1') {
       await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, resolve); });
       await automation.start();

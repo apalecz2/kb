@@ -1,59 +1,224 @@
 {
   "$id": "event.schema.json",
   "type": "object",
-  "required": ["v", "id", "ts", "type"],
+  "required": [
+    "v",
+    "id",
+    "ts",
+    "type"
+  ],
   "properties": {
-    "v": { "const": 1 },
-    "id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
-    "ts": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([+-][0-9]{2}:[0-9]{2}|Z)$" },
-    "type": { "enum": ["attempt", "review", "flag", "retire"] }
+    "v": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "ts": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([+-][0-9]{2}:[0-9]{2}|Z)$"
+    },
+    "type": {
+      "enum": [
+        "attempt",
+        "review",
+        "flag",
+        "retire"
+      ]
+    }
   },
   "allOf": [
-    { "if": { "properties": { "type": { "const": "attempt" } } },
-      "then": {
-        "required": ["question_id", "session_id", "response", "confidence", "needs_review", "duration_ms"],
+    {
+      "if": {
         "properties": {
-          "question_id": { "type": "string" },
-          "session_id": { "type": "string" },
-          "response": { "type": ["string", "integer"] },
-          "confidence": { "type": "integer", "minimum": 1, "maximum": 3 },
-          "self_points": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
-          "auto_correct": { "type": "boolean" },
-          "self_correct": { "type": "boolean" },
-          "needs_review": { "type": "boolean" },
-          "duration_ms": { "type": "integer", "minimum": 0 }
+          "type": {
+            "const": "attempt"
+          }
         }
-      } },
-    { "if": { "properties": { "type": { "const": "review" } } },
+      },
       "then": {
-        "required": ["attempt_id", "points_hit", "score", "comment", "model"],
+        "required": [
+          "question_id",
+          "session_id",
+          "response",
+          "confidence",
+          "needs_review",
+          "duration_ms"
+        ],
         "properties": {
-          "attempt_id": { "type": "string" },
-          "points_hit": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
-          "score": { "type": "number", "minimum": 0, "maximum": 1 },
-          "comment": { "type": "string" },
-          "missed_notes": { "type": "array", "items": {
-            "type": "object", "required": ["index", "note"],
-            "properties": { "index": { "type": "integer", "minimum": 0 }, "note": { "type": "string" } } } },
-          "model": { "type": "string" }
+          "question_id": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "response": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "confidence": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          },
+          "self_points": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "auto_correct": {
+            "type": "boolean"
+          },
+          "self_correct": {
+            "type": "boolean"
+          },
+          "needs_review": {
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0
+          }
         }
-      } },
-    { "if": { "properties": { "type": { "const": "flag" } } },
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "review"
+          }
+        }
+      },
       "then": {
-        "required": ["question_id", "reason"],
+        "required": [
+          "attempt_id",
+          "points_hit",
+          "score",
+          "comment",
+          "model"
+        ],
         "properties": {
-          "question_id": { "type": "string" },
-          "reason": { "enum": ["wrong", "ambiguous", "badly-written", "other"] },
-          "note": { "type": "string" }
+          "attempt_id": {
+            "type": "string"
+          },
+          "points_hit": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "score": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "comment": {
+            "type": "string"
+          },
+          "missed_notes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "index",
+                "note"
+              ],
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "note": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "model": {
+            "type": "string"
+          },
+          "points_partial": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "dispute": {
+            "type": "string"
+          },
+          "regrade": {
+            "type": "boolean"
+          },
+          "rubric_issue": {
+            "type": "string"
+          }
         }
-      } },
-    { "if": { "properties": { "type": { "const": "retire" } } },
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "flag"
+          }
+        }
+      },
       "then": {
-        "required": ["question_id", "replaced_by"],
+        "required": [
+          "question_id",
+          "reason"
+        ],
         "properties": {
-          "question_id": { "type": "string" },
-          "replaced_by": { "type": ["string", "null"] }
+          "question_id": {
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "wrong",
+              "ambiguous",
+              "badly-written",
+              "other"
+            ]
+          },
+          "note": {
+            "type": "string"
+          }
         }
-      } }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "retire"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "question_id",
+          "replaced_by"
+        ],
+        "properties": {
+          "question_id": {
+            "type": "string"
+          },
+          "replaced_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    }
   ]
 }

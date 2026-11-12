@@ -10,6 +10,7 @@ export const PATHS = {
   config: 'config.json',
   concepts: 'concepts.json',
   sources: 'sources.json',
+  focus: 'focus.json',
   pool: 'questions/pool.jsonl',
   log: 'log/attempts.jsonl',
   jobs: 'log/jobs.jsonl',

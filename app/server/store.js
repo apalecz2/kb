@@ -12,10 +12,11 @@ import { validateKB } from '../core/validate.js';
 import { replay } from '../core/replay.js';
 import { supplyByTopic } from '../core/select.js';
 import { isoLocal } from '../core/util.js';
+import { EMPTY_FOCUS } from '../core/focus.js';
 import { PATHS } from './repo.js';
 
 export const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SCHEMA_NAMES = ['config', 'concepts', 'question', 'event', 'sources'];
+const SCHEMA_NAMES = ['config', 'concepts', 'question', 'event', 'sources', 'focus'];
 const EMPTY_SOURCES = { v: 1, sources: [] };
 const REPLAY_TTL_MS = 30_000; // due/recall depend on the clock, so replay at least this often
 
@@ -47,7 +48,7 @@ export class Store {
 
   async _signature() {
     const notes = await this.repo.walk(PATHS.notes, { ext: ['.md'] });
-    return this.repo.signature([PATHS.config, PATHS.concepts, PATHS.sources, PATHS.pool, PATHS.log, ...notes]);
+    return this.repo.signature([PATHS.config, PATHS.concepts, PATHS.sources, PATHS.focus, PATHS.pool, PATHS.log, ...notes]);
   }
 
   /** Raw file contents, re-read only when something changed. */
@@ -69,6 +70,7 @@ export class Store {
       config: await r.readJSON(PATHS.config),
       conceptsDoc: await r.readJSON(PATHS.concepts, { v: 1, concepts: [] }),
       sourcesDoc,
+      focusDoc: await r.readJSON(PATHS.focus, EMPTY_FOCUS),
       pool: await r.readJSONL(PATHS.pool),
       log: await r.readJSONL(PATHS.log),
       notes,
@@ -90,12 +92,13 @@ export class Store {
 
     const v = validateKB(files);
     const concepts = files.conceptsDoc.concepts ?? [];
-    const result = replay({ config: files.config, concepts, questions: v.questions, events: v.events, now });
+    const result = replay({ config: files.config, concepts, questions: v.questions, events: v.events, now, focus: files.focusDoc });
     const snapshot = {
       config: files.config,
       concepts,
       index: conceptIndex(concepts),
       sources: files.sourcesDoc.sources ?? [],
+      focus: files.focusDoc,
       questions: v.questions,
       qById: new Map(v.questions.map(q => [q.id, q])),
       events: v.events,
@@ -105,7 +108,7 @@ export class Store {
       errors: [...v.errors, ...result.issues],
       warnings: v.warnings,
       ...result,
-      supply: supplyByTopic({ concepts, questions: v.questions, state: result.state, config: files.config, now }),
+      supply: supplyByTopic({ concepts, questions: v.questions, state: result.state, config: files.config, now, focus: files.focusDoc }),
       signature,
       generated: isoLocal(now),
     };
@@ -170,6 +173,20 @@ export class Store {
     if (errs.length) throw new Error(`Invalid config: ${errs.slice(0, 5).join('; ')}`);
     await this.repo.writeJSON(PATHS.config, config);
     this.invalidate();
+  }
+
+  /** Read-modify-write focus.json under the lock. */
+  updateFocus(fn) {
+    return this.repo.transaction(async () => {
+      const doc = await this.repo.readJSON(PATHS.focus, EMPTY_FOCUS);
+      const out = (await fn(doc)) ?? doc;
+      const { focus } = await loadSchemas();
+      const errs = validate(focus, out);
+      if (errs.length) throw new Error(`Refusing to write invalid focus.json: ${errs.join('; ')}`);
+      await this.repo.writeJSON(PATHS.focus, out);
+      this.invalidate();
+      return out;
+    });
   }
 
   /** Read-modify-write sources.json under the lock. */

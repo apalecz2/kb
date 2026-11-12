@@ -193,6 +193,117 @@ describe('server', () => {
     assert.equal((await POST('/api/ingest', { source_ids: ['sprocket-primer'], topic: 'sprockets' })).status, 400);
   });
 
+  test('a usage limit pauses Claude work until it resets, then resumes', async () => {
+    const flag = path.join(root, 'limit-once');
+    await fs.writeFile(flag, '');
+    process.env.FAKE_CLAUDE_LIMIT = flag;
+    try {
+      const { data } = await POST('/api/generate', { topic: 'networking/dns', n: 1 });
+      await new Promise(r => setTimeout(r, 400));
+      const mid = (await GET('/api/usage')).data;
+      assert.ok(mid.paused_until, 'paused while the limit is in force');
+      assert.equal(mid.limits.find(l => l.type === 'five_hour').status, 'rejected');
+      assert.equal(app.jobs.get(data.job.id).status, 'queued', 'requeued, not failed');
+      await app.jobs.idle();
+      const job = app.jobs.get(data.job.id);
+      assert.equal(job.status, 'done', job.error);
+      assert.equal(job.limit_waits, 1);
+      assert.ok(job.log.some(l => l.includes('paused: Claude usage limit reached')));
+      const after = (await GET('/api/usage')).data;
+      assert.equal(after.paused_until, null);
+      assert.equal(after.limits.find(l => l.type === 'five_hour').status, 'allowed');
+      const last5h = after.app.find(w => w.label === 'Last 5 hours');
+      assert.ok(last5h.jobs >= 1 && last5h.tokens >= 150 && last5h.by_kind.generate);
+    } finally { delete process.env.FAKE_CLAUDE_LIMIT; }
+  });
+
+  test('automatic top-ups are skipped near a usage limit', async () => {
+    const snap = await app.store.snapshot({ fresh: true });
+    const cfg = { topup: { enabled: true, min_ready: 1000, n: 2, cooldown_hours: 0 }, rewrite_flagged: false, save_quota: true };
+    app.usage.record({ rateLimitType: 'seven_day', status: 'allowed_warning', resetsAt: Math.ceil(Date.now() / 1000) + 86400 });
+    assert.deepEqual(app.automation.topup(['networking/dns'], snap, cfg), []);
+    app.usage.record({ rateLimitType: 'seven_day', status: 'allowed', resetsAt: Math.ceil(Date.now() / 1000) + 86400 });
+    const queued = app.automation.topup(['networking/dns'], snap, cfg);
+    assert.equal(queued.length, 1);
+    app.jobs.cancel(queued[0].id);
+    await app.jobs.idle();
+  });
+
+  test('missed points of a long answer become follow-up questions', async () => {
+    const { data: s } = await POST('/api/sessions', { scope: 'concept:dns.migration', size: 10 });
+    const item = s.items.find(i => i.question.type === 'long');
+    assert.ok(item, 'session includes the long question');
+    const n = item.question.key_points.length;
+    await POST('/api/attempts', { question_id: item.question_id, session_id: s.id, response: '- lower the TTL first', confidence: 2, self_points: [0] });
+    await POST(`/api/sessions/${s.id}/end`);
+    await app.jobs.idle();
+    const pool = await lines('questions/pool.jsonl');
+    const drills = pool.filter(q => q.drill_of?.question_id === item.question_id);
+    assert.equal(drills.length, n - 1, 'one follow-up per missed point');
+    assert.deepEqual(drills.map(d => d.drill_of.point), [...Array(n).keys()].slice(1));
+    for (const d of drills) {
+      assert.equal(d.generator, 'claude-review');
+      assert.deepEqual(d.concepts, [item.question.key_points[d.drill_of.point].concept]);
+    }
+    const live = (await GET(`/api/sessions/${s.id}`)).data.attempts[0];
+    assert.equal(live.review.follow_ups.length, n - 1);
+    // The next session asks the follow-ups, not the long question again.
+    const next = (await POST('/api/sessions', { scope: 'concept:dns.migration', size: 20 })).data;
+    assert.ok(!next.items.some(i => i.question_id === item.question_id));
+    assert.ok(next.items.some(i => i.question.drill_of));
+    assert.deepEqual((await GET('/api/kb')).data.errors, []);
+  });
+
+  test('archived topics leave All-topics sessions; priority is saved', async () => {
+    assert.equal((await call('PUT', '/api/focus', { topic: 'networking/tls', archived: true })).status, 200);
+    assert.equal((await call('PUT', '/api/focus', { topic: 'networking/dns', priority: 'high' })).status, 200);
+    const kb = (await GET('/api/kb')).data;
+    assert.ok(kb.focus.topics['networking/tls'].archived);
+    assert.equal(kb.supply['networking/tls'].archived, true);
+    assert.equal(kb.stats.topics['networking/dns'].priority, 'high');
+    const all = (await POST('/api/sessions', { scope: 'all', size: 50 })).data;
+    assert.ok(!all.items.some(i => i.topic === 'networking/tls'), 'archived topic left out');
+    const direct = (await POST('/api/sessions', { scope: 'topic:networking/tls', size: 5 })).data;
+    assert.ok(direct.items.length > 0, 'still quizzable when asked for');
+    assert.equal((await call('PUT', '/api/focus', { topic: 'networking/tls', archived: false })).status, 200);
+    assert.equal((await call('PUT', '/api/focus', { topic: 'networking/nope', archived: true })).status, 400);
+    assert.equal((await call('PUT', '/api/focus', { concept: 'dns.ttl', archived: true })).status, 200);
+    assert.equal((await GET('/api/kb')).data.concept_state['dns.ttl'].archived, true);
+    await call('PUT', '/api/focus', { concept: 'dns.ttl', archived: false });
+  });
+
+  test('a disputed grade is re-graded once more, and a flawed rubric is flagged', async () => {
+    const { data: s } = await POST('/api/sessions', { scope: 'concept:tls.certificates', size: 10 });
+    const item = s.items.find(i => i.question.type === 'short');
+    assert.ok(item, 'a short question');
+    const n = item.question.key_points.length;
+    const { data: at } = await POST('/api/attempts', { question_id: item.question_id, session_id: s.id, response: 'An answer.', confidence: 2, self_points: [0, 1] });
+    await POST(`/api/sessions/${s.id}/end`);
+    await app.jobs.idle();
+    const before = (await GET(`/api/sessions/${s.id}`)).data.attempts[0];
+    assert.equal(before.score, Math.round((1 / n) * 10000) / 10000);
+
+    const d = await POST(`/api/reviews/${at.attempt.id}/dispute`, { note: 'My caveat is valid too.' });
+    assert.equal(d.data.job.title, 'Re-grade a disputed answer');
+    await app.jobs.idle();
+    const after = (await GET(`/api/sessions/${s.id}`)).data.attempts[0];
+    // All but the last point hit, the last partial (half): the newest review counts.
+    assert.equal(after.score, Math.round(((n - 1 + 0.5) / n) * 10000) / 10000);
+    assert.equal(after.review.dispute, 'My caveat is valid too.');
+    assert.deepEqual(after.review.points_partial, [n - 1]);
+    const flag = (await lines('log/attempts.jsonl')).filter(e => e.type === 'flag' && e.question_id === item.question_id).at(-1);
+    assert.match(flag.note, /^Rubric: /);
+    assert.equal((await GET(`/api/questions?ids=${item.question_id}`)).data.meta[item.question_id].flagged, true, 'out of rotation until rewritten');
+    // Re-grading a period covers answers that already have a grade.
+    const rg = await POST('/api/regrade', { days: 1 });
+    await app.jobs.idle();
+    const job = app.jobs.get(rg.data.job.id);
+    assert.equal(job.status, 'done', job.error);
+    assert.match(job.summary, /^Re-graded \d+ answer/);
+    assert.ok((await lines('log/attempts.jsonl')).some(e => e.type === 'review' && e.regrade));
+    assert.equal((await POST('/api/reviews/nope/dispute', {})).status, 404);
+  });
+
   test('plan stores parts on the source', async () => {
     const { data } = await POST('/api/sources/widget-handbook/plan', {});
     await app.jobs.idle();

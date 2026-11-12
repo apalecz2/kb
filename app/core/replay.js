@@ -1,7 +1,8 @@
 // Replays the whole log into state.json and stats.json. Pure: everything is passed in.
-import { resolveGrade, ratingFor, selfScore, FULL } from './grade.js';
+import { resolveGrade, ratingFor, selfScore, fullAtFor, FULL } from './grade.js';
 import { makeScheduler, stateName } from './scheduler.js';
 import { conceptIndex } from './schema.js';
+import { makeFocus } from './focus.js';
 import { dayOf, isoLocal, isoWeek, addDays } from './util.js';
 
 const byTs = (a, b) => (Date.parse(a.ts) - Date.parse(b.ts)) || (a._line ?? 0) - (b._line ?? 0);
@@ -13,11 +14,13 @@ const byTs = (a, b) => (Date.parse(a.ts) - Date.parse(b.ts)) || (a._line ?? 0) -
  * @param {Array}  p.questions   valid questions from pool.jsonl
  * @param {Array}  p.events      valid events from attempts.jsonl, in file order
  * @param {Date}   p.now
+ * @param {object} [p.focus]   focus.json: archived content is left out of due counts
  * @returns {{ state, stats, attempts, issues }}
  */
-export function replay({ config, concepts, questions, events, now = new Date() }) {
+export function replay({ config, concepts, questions, events, now = new Date(), focus: focusDoc = null }) {
   const issues = [];
   const index = conceptIndex(concepts);
+  const focus = makeFocus(focusDoc, concepts);
   const qById = new Map(questions.map(q => [q.id, q]));
   const sched = makeScheduler(config);
   const today = dayOf(isoLocal(now));
@@ -60,7 +63,7 @@ export function replay({ config, concepts, questions, events, now = new Date() }
       perConcept[id] = s;
       history.get(id).push({
         ts: e.ts, attempt_id: e.id, question_id: q.id, score: s,
-        rating: ratingFor(s, e.confidence), status: g.status,
+        rating: ratingFor(s, e.confidence, fullAtFor(q, config)), status: g.status,
       });
     }
     const m = metaOf(q.id);
@@ -96,8 +99,11 @@ export function replay({ config, concepts, questions, events, now = new Date() }
       full: h.filter(x => x.score >= FULL).length,
       recall: recall == null ? null : round(recall, 4),
       mastery,
-      due_now: card ? card.due <= now : false,
-      due_today: card ? card.due < endOfToday : false,
+      archived: focus.conceptArchived(c.id),
+      priority: focus.priorityOf(c.id),
+      // Archived concepts keep their schedule but are never due.
+      due_now: card && !focus.conceptArchived(c.id) ? card.due <= now : false,
+      due_today: card && !focus.conceptArchived(c.id) ? card.due < endOfToday : false,
       history: h.map(({ ts, attempt_id, question_id, score, rating, status }) =>
         ({ ts, attempt_id, question_id, score: round(score, 4), rating, status })),
     };
@@ -133,7 +139,9 @@ export function replay({ config, concepts, questions, events, now = new Date() }
   const topics = {};
   for (const c of concepts) {
     const s = conceptState[c.id];
-    const t = (topics[c.topic] ??= { concepts: 0, new: 0, learning: 0, mastered: 0, recall_sum: 0, recall_n: 0, due_now: 0, due_today: 0 });
+    const t = (topics[c.topic] ??= { concepts: 0, new: 0, learning: 0, mastered: 0, recall_sum: 0, recall_n: 0, due_now: 0, due_today: 0,
+      archived: focus.topicArchived(c.topic), priority: focus.topicPriority(c.topic), archived_concepts: 0 });
+    if (s.archived) t.archived_concepts++;
     t.concepts++; t[s.mastery]++;
     if (s.recall != null) { t.recall_sum += s.recall; t.recall_n++; }
     if (s.due_now) t.due_now++;
@@ -150,8 +158,9 @@ export function replay({ config, concepts, questions, events, now = new Date() }
     const r = reviewsByAttempt.get(a.id);
     reviews.push({
       id: r.id, ts: r.ts, attempt_id: a.id, question_id: a.question_id, self_score: round(a.self_score, 4),
-      score: round(r.score, 4), points_hit: r.points_hit, self_points: a.self_hits,
+      score: round(r.score, 4), points_hit: r.points_hit, points_partial: r.points_partial ?? [], self_points: a.self_hits,
       comment: r.comment, missed_notes: r.missed_notes ?? [], differs: Math.abs(a.self_score - r.score) >= 0.001,
+      regrade: !!r.regrade, dispute: r.dispute ?? null, rubric_issue: r.rubric_issue ?? null,
     });
   }
   reviews.sort(byTs).reverse();

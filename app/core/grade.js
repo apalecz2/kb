@@ -18,25 +18,36 @@ export function rubricOf(question) {
   return [];
 }
 
-export function resultClass(score) {
+/** fullAt: the score that counts as fully right (1 normally; lower for long answers). */
+export function resultClass(score, fullAt = FULL) {
   if (score < MISS) return 'miss';
-  if (score < FULL) return 'partial';
+  if (score < Math.min(fullAt, FULL)) return 'partial';
   return 'full';
 }
 
+/**
+ * The score at which a question counts as fully right for scheduling. Long answers have many
+ * key points, so "mostly right" (config.long_answer.full_at, default 0.75) counts as a success;
+ * the points missed are practised through follow-up questions instead.
+ */
+export function fullAtFor(question, config = {}) {
+  return question.type === 'long' ? (config.long_answer?.full_at ?? 0.75) : FULL;
+}
+
 /** Score + confidence -> FSRS rating, per the table in the design. */
-export function ratingFor(score, confidence) {
-  const r = resultClass(score);
+export function ratingFor(score, confidence, fullAt = FULL) {
+  const r = resultClass(score, fullAt);
   if (r === 'miss') return Rating.Again;
   if (r === 'partial') return Rating.Hard;
   return confidence >= 3 ? Rating.Easy : confidence === 2 ? Rating.Good : Rating.Hard;
 }
 
-function scoreFromPoints(rubric, hits, concept) {
+/** Share of the (concept's) key points hit; a partial point counts half. */
+function scoreFromPoints(rubric, hits, concept, partial = []) {
   const idx = rubric.map((kp, i) => [kp, i]).filter(([kp]) => concept == null || kp.concept === concept);
   if (idx.length === 0) return null;
-  const hit = new Set(hits);
-  return idx.filter(([, i]) => hit.has(i)).length / idx.length;
+  const hit = new Set(hits), half = new Set(partial);
+  return idx.reduce((a, [, i]) => a + (hit.has(i) ? 1 : half.has(i) ? 0.5 : 0), 0) / idx.length;
 }
 
 /** Self-grade score for an attempt (what I claimed). */
@@ -55,13 +66,14 @@ export function selfScore(attempt, question) {
  */
 export function resolveGrade(attempt, question, review) {
   const rubric = rubricOf(question);
-  let score, status, source, hits = null;
+  let score, status, source, hits = null, partial = [];
   if (!attempt.needs_review) {
     score = attempt.auto_correct ? 1 : 0;
     status = 'final';
     source = 'auto';
   } else if (review) {
     hits = review.points_hit;
+    partial = review.points_partial ?? [];
     score = review.score;
     status = 'final';
     source = 'review';
@@ -74,10 +86,10 @@ export function resolveGrade(attempt, question, review) {
   }
   const perConcept = {};
   for (const c of question.concepts) {
-    const s = hits && question.key_points ? scoreFromPoints(rubric, hits, c) : null;
+    const s = hits && question.key_points ? scoreFromPoints(rubric, hits, c, partial) : null;
     perConcept[c] = s ?? score;
   }
-  return { score, status, source, hits, perConcept };
+  return { score, status, source, hits, partial, perConcept };
 }
 
 /**

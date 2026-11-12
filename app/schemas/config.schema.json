@@ -185,8 +185,34 @@
         },
         "rewrite_flagged": {
           "type": "boolean"
+        },
+        "save_quota": {
+          "type": "boolean"
         }
       }
+    },
+    "long_answer": {
+      "type": "object",
+      "properties": {
+        "full_at": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 1
+        },
+        "repeat_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 365
+        },
+        "drills": {
+          "type": "boolean"
+        }
+      }
+    },
+    "written_retry_days": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 60
     }
   }
 }

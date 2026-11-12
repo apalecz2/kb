@@ -10,10 +10,21 @@ import { PATHS } from './repo.js';
 const KEEP = 200;        // finished jobs kept in memory
 const LOG_LINES = 400;   // log lines kept per job
 
+const MAX_LIMIT_RETRIES = 5; // times one job may be paused by a usage limit before it fails
+
 export class Jobs extends EventEmitter {
-  constructor(repo) {
+  /**
+   * @param {Repo} repo
+   * @param {object} [o]
+   * @param {(lane: string) => number|null} [o.gate]  time (ms) until which a lane must wait, or null
+   * @param {(err: Error) => void} [o.onRateLimited]  a job was stopped by a usage limit
+   */
+  constructor(repo, { gate = () => null, onRateLimited = () => {} } = {}) {
     super();
     this.repo = repo;
+    this.gate = gate;
+    this.onRateLimited = onRateLimited;
+    this.timers = new Map(); // lane -> timer that resumes it
     this.kinds = new Map();
     this.jobs = new Map();   // id -> job (insertion order = creation order)
     this.lanes = new Map();  // lane -> { running: job|null }
@@ -45,7 +56,7 @@ export class Jobs extends EventEmitter {
       v: 1, id: randomUUID(), kind, lane: def.lane, key, params, reason,
       title: def.title(params), status: 'queued', progress: null,
       created: isoLocal(), started: null, finished: null, summary: null, result: null, error: null,
-      cost_usd: null, log: [],
+      cost_usd: null, tokens: null, log: [],
     };
     this.jobs.set(job.id, job);
     this._emit(job);
@@ -87,11 +98,26 @@ export class Jobs extends EventEmitter {
     });
   }
 
+  /** Re-check every lane, e.g. after a usage limit was lifted early. */
+  resume() { for (const lane of new Set([...this.jobs.values()].map(j => j.lane))) this._pump(lane); }
+
   _pump(lane) {
     const l = this.lanes.get(lane) ?? this.lanes.set(lane, { running: null }).get(lane);
     if (l.running) return;
     const next = [...this.jobs.values()].find(j => j.lane === lane && j.status === 'queued');
     if (!next) return;
+    const until = this.gate(lane);
+    if (until && until > Date.now()) {
+      // Wait out the limit, then try again. Queued jobs say why they are waiting.
+      const msg = `Waiting for the Claude usage limit to reset (${new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })})`;
+      for (const j of this.jobs.values()) if (j.lane === lane && j.status === 'queued' && j.progress !== msg) { j.progress = msg; this._emit(j); }
+      clearTimeout(this.timers.get(lane));
+      const t = setTimeout(() => { this.timers.delete(lane); this._pump(lane); }, Math.min(until - Date.now() + 2000, 2 ** 31 - 1));
+      t.unref?.();
+      this.timers.set(lane, t);
+      return;
+    }
+    for (const j of this.jobs.values()) if (j.lane === lane && j.status === 'queued' && j.progress?.startsWith('Waiting for the Claude')) { j.progress = null; this._emit(j); }
     l.running = next;
     this._run(next).finally(() => { l.running = null; this._pump(lane); });
   }
@@ -107,13 +133,26 @@ export class Jobs extends EventEmitter {
       job, params: job.params, signal: abort.signal,
       log: msg => { job.log.push(`${isoLocal().slice(11, 19)} ${msg}`); if (job.log.length > LOG_LINES) job.log.splice(0, job.log.length - LOG_LINES); this._emit(job); },
       progress: msg => { job.progress = msg; this._emit(job); },
-      cost: usd => { if (usd != null) job.cost_usd = Math.round(((job.cost_usd ?? 0) + usd) * 10000) / 10000; },
+      cost: (usd, tokens) => {
+        if (usd != null) job.cost_usd = Math.round(((job.cost_usd ?? 0) + usd) * 10000) / 10000;
+        if (tokens) job.tokens = (job.tokens ?? 0) + tokens;
+      },
       enqueue: (kind, params, opts) => this.enqueue(kind, params, opts),
     };
     try {
       const out = await def.run(ctx);
       this._finish(job, 'done', out ?? {});
     } catch (e) {
+      if (e.rateLimited && !abort.signal.aborted && (job.limit_waits ?? 0) < MAX_LIMIT_RETRIES) {
+        // Not a failure: put it back in the queue; the lane waits until the limit resets.
+        job.limit_waits = (job.limit_waits ?? 0) + 1;
+        Object.assign(job, { status: 'queued', started: null, progress: null });
+        ctx.log(`paused: ${e.message}. It will run again when the limit resets.`);
+        delete job._abort;
+        this.onRateLimited(e);
+        this._emit(job);
+        return;
+      }
       if (e.cancelled || abort.signal.aborted) this._finish(job, 'cancelled', { summary: 'Cancelled' });
       else {
         console.error(`job ${job.kind} failed:`, e);

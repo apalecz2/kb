@@ -14,6 +14,12 @@ const GROUPS = [
     ['fsrs.request_retention', 'Target recall', 'num', 'FSRS schedules reviews so recall stays around this (0.7 to 0.99).', { min: 0.7, max: 0.99, step: 0.01 }],
     ['fsrs.maximum_interval', 'Longest interval (days)', 'int', '', { min: 1 }],
   ]],
+  ['Long answers', [
+    ['long_answer.full_at', 'Counts as right at', 'num', 'Share of key points that schedules a long answer as a success (0.75 = 3 of 4).', { min: 0.5, max: 1, step: 0.05 }],
+    ['long_answer.drills', 'Follow-ups for missed points', 'bool', 'When grading, Claude writes a short question for each point you missed; those are asked instead of the whole long question.'],
+    ['long_answer.repeat_days', 'Repeat a long question after (days)', 'int', 'And only once its follow-ups are answered correctly.', { min: 1, max: 365 }],
+    ['written_retry_days', 'Retry a missed written answer after (days)', 'int', 'Other questions and follow-ups on the concept come first.', { min: 0, max: 60 }],
+  ]],
   ['Automation', [
     ['automation.review.enabled', 'Grade automatically', 'bool', 'Claude grades written answers when a session ends, or after the idle time below.'],
     ['automation.review.idle_seconds', 'Idle time (seconds)', 'int', 'Grade pending answers after this long without a new answer, e.g. if you close the tab.', { min: 5 }],
@@ -22,6 +28,7 @@ const GROUPS = [
     ['automation.topup.n', 'Questions per top-up', 'int', '', { min: 1, max: 100 }],
     ['automation.topup.cooldown_hours', 'Cooldown (hours)', 'num', 'At most one automatic generate per topic in this window.', { min: 0 }],
     ['automation.rewrite_flagged', 'Rewrite flagged questions', 'bool', 'Flagged questions in a topic you studied are rewritten after the session.'],
+    ['automation.save_quota', 'Save quota near limits', 'bool', 'When Claude reports you are near or over a usage limit, skip automatic top-ups so grading has room. Claude work that hits a limit always waits for the reset and continues on its own.'],
   ]],
   ['Claude', [
     ['generate.default_n', 'Questions per generate', 'int', '', { min: 1, max: 100 }],
@@ -51,7 +58,8 @@ function setPath(o, p, v) {
 
 boot(async app => {
   const { config, automation_defaults } = await api.config();
-  const value = p => getPath(config, p) ?? (p.startsWith('automation.') ? getPath({ automation: automation_defaults }, p) : undefined);
+  const LONG_DEFAULTS = { long_answer: { full_at: 0.75, drills: true, repeat_days: 30 }, written_retry_days: 3 };
+  const value = p => getPath(config, p) ?? (p.startsWith('automation.') ? getPath({ automation: automation_defaults }, p) : getPath(LONG_DEFAULTS, p));
   const field = ([p, label, kind, hint, attrs = {}]) => {
     const id = `f-${p.replace(/\./g, '-')}`;
     const v = value(p);

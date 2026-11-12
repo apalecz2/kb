@@ -33,6 +33,8 @@ export const api = {
   flag: body => post('/api/flags', body),
   reviews: since => get(`/api/reviews?${q({ since })}`),
   review: () => post('/api/review'),
+  dispute: (attemptId, note) => post(`/api/reviews/${encodeURIComponent(attemptId)}/dispute`, { note }),
+  regrade: days => post('/api/regrade', { days }),
   questions: ids => get(`/api/questions?${q({ ids: ids.join(',') })}`),
   note: path => get(`/api/notes?${q({ path })}`),
   notes: () => get('/api/notes/index'),
@@ -53,13 +55,15 @@ export const api = {
   job: id => get(`/api/jobs/${encodeURIComponent(id)}`),
   cancel: id => post(`/api/jobs/${encodeURIComponent(id)}/cancel`),
   validate: () => get('/api/validate'),
+  usage: () => get('/api/usage'),
+  focus: body => put('/api/focus', body),
   config: () => get('/api/config'),
   saveConfig: config => put('/api/config', { config }),
 };
 
 // ----------------------------------------------------------------- live events
 
-const listeners = { job: new Set(), kb: new Set(), open: new Set() };
+const listeners = { job: new Set(), kb: new Set(), usage: new Set(), open: new Set() };
 let source = null;
 
 function connect() {
@@ -67,6 +71,7 @@ function connect() {
   source = new EventSource('/api/events');
   source.addEventListener('job', e => { const j = JSON.parse(e.data); listeners.job.forEach(f => f(j)); });
   source.addEventListener('kb', e => { const d = JSON.parse(e.data); listeners.kb.forEach(f => f(d)); });
+  source.addEventListener('usage', e => { const d = JSON.parse(e.data); listeners.usage.forEach(f => f(d)); });
   source.addEventListener('open', () => listeners.open.forEach(f => f()));
 }
 
@@ -75,7 +80,7 @@ function connect() {
 addEventListener('pagehide', () => { source?.close(); source = null; });
 addEventListener('pageshow', e => { if (e.persisted && Object.values(listeners).some(s => s.size)) connect(); });
 
-/** Subscribe to 'job' (a job changed), 'kb' (files changed) or 'open' (stream (re)connected). */
+/** Subscribe to 'job' (a job changed), 'kb' (files changed), 'usage' (Claude limit status) or 'open' (stream (re)connected). */
 export function on(event, fn) {
   connect();
   listeners[event].add(fn);

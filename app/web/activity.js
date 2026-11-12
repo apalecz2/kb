@@ -1,5 +1,5 @@
 // Activity: background jobs (live), their logs, and knowledge base validation.
-import { topbar, boot, escapeHtml as h, timeAgo, action, toast } from './common.js';
+import { topbar, boot, escapeHtml as h, timeAgo, action, toast, clock } from './common.js';
 import { api, on } from './api.js';
 
 topbar('activity.html');
@@ -50,6 +50,38 @@ async function renderDetail() {
   log.scrollTop = log.scrollHeight;
 }
 
+const LIMIT = {
+  allowed: ['good', 'Within limit'], allowed_warning: ['pending', 'Near the limit'], rejected: ['bad', 'Limit reached'],
+  reset: ['', 'Reset since last check'], unknown: ['', 'Unknown'],
+};
+const KIND_NAMES = { review: 'Grading', generate: 'Generating', ingest: 'Ingesting', plan: 'Planning' };
+const tokensText = n => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+
+async function renderUsage() {
+  const box = app.querySelector('#usage-body');
+  const u = await api.usage();
+  const paused = u.paused_until && Date.parse(u.paused_until) > Date.now();
+  const split = w => Object.entries(w.by_kind).map(([k, v]) => `${KIND_NAMES[k] ?? k}: ${v.jobs} jobs, ${tokensText(v.tokens)} tokens, $${v.cost_usd.toFixed(2)}`).join('\n');
+  box.innerHTML = `
+    ${paused ? `<div class="banner bad small">Claude work is paused until <b>${h(clock(u.paused_until))}</b>, when the limit resets. Queued grading and generating continue automatically then; nothing is lost.</div>`
+      : u.near_limit ? '<div class="banner warn small">Near a usage limit. Automatic question top-ups are skipped until it resets, leaving room for grading.</div>' : ''}
+    <div class="split">
+      <div><h3>Your plan's limits</h3>
+        ${u.limits.length ? `<table class="plain small"><thead><tr><th>Window</th><th>Status</th><th class="num">Resets</th></tr></thead><tbody>
+          ${u.limits.map(l => `<tr><td>${h(l.label)}</td><td><span class="chip ${LIMIT[l.status]?.[0] ?? ''}">${h(LIMIT[l.status]?.[1] ?? l.status)}</span>${l.utilization != null ? ` ${Math.round(l.utilization * 100)}% used` : ''}${l.using_overage ? ' <span class="chip pending">using extra usage</span>' : ''}</td>
+            <td class="num">${l.resets_at ? h(clock(l.resets_at)) : '–'}</td></tr>`).join('')}</tbody></table>
+          <p class="small muted" style="margin-top:6px">As reported with the last Claude call (${h(timeAgo(u.limits.map(l => l.updated).sort().at(-1)))}). Claude Code reports whether you're within each limit and when it resets, not the percentage used; run <code>/usage</code> in Claude Code for that.</p>`
+          : '<p class="small muted">Shown after the first Claude call. Claude Code reports whether you are within each limit and when it resets.</p>'}
+      </div>
+      <div><h3>This app's usage</h3>
+        <table class="plain small"><thead><tr><th>Period</th><th class="num">Claude jobs</th><th class="num">Tokens</th><th class="num">API-equivalent</th></tr></thead><tbody>
+          ${u.app.map(w => `<tr title="${h(split(w))}"><td>${h(w.label)}</td><td class="num">${w.jobs}</td><td class="num">${tokensText(w.tokens)}</td><td class="num">$${w.cost_usd.toFixed(2)}</td></tr>`).join('')}
+        </tbody></table>
+        <p class="small muted" style="margin-top:6px">Only Claude calls made by this app. On a subscription the last column is what the same calls would cost on the API: a guide to relative usage, not a bill. Hover a row for the split by task.</p>
+      </div>
+    </div>`;
+}
+
 async function renderValidation() {
   const box = app.querySelector('#validation-body');
   box.innerHTML = '<p class="muted small">Checking…</p>';
@@ -62,15 +94,23 @@ async function renderValidation() {
 boot(async el => {
   app = el;
   app.innerHTML = `<div class="split">
-      <section class="card"><div class="row"><h1 style="margin:0">Activity</h1><span class="spacer"></span><button class="small" id="grade">Grade pending answers</button></div>
+      <section class="card"><div class="row"><h1 style="margin:0">Activity</h1><span class="spacer"></span><button class="small" id="grade">Grade pending answers</button>
+        <button class="small" id="regrade" title="Grade your written answers from the last 7 days again under the current, fairer rules">Re-grade last 7 days</button></div>
         <p class="muted small">Background work runs one Claude call at a time; downloads run alongside.</p><div id="jobs"></div></section>
       <section class="card" id="detail"></section>
     </div>
+    <section class="card" id="usage" style="margin-top:16px"><h2>Claude usage</h2><div id="usage-body"></div></section>
     <section class="card" id="validation" style="margin-top:16px"><div class="row"><h2 style="margin:0">Validation</h2><span class="spacer"></span><button class="small" id="recheck">Re-check</button></div>
       <p class="muted small">The same checks as <code>npm run validate</code>: schemas, concept and source references, note anchors.</p><div id="validation-body"></div></section>`;
   action(app.querySelector('#grade'), async () => { const r = await api.review(); toast(r.job ? 'Grading started.' : h(r.message)); });
   action(app.querySelector('#recheck'), renderValidation);
-  await Promise.all([renderJobs(), renderValidation()]);
+  action(app.querySelector('#regrade'), async () => {
+    if (!confirm('Re-grade every written answer from the last 7 days under the current grading rules? This is one Claude call per 40 answers. The new grades replace the old ones.')) return;
+    await api.regrade(7);
+    toast('Re-grading. New grades show in "Reviewed since last time" and update your schedule.');
+  });
+  await Promise.all([renderJobs(), renderValidation(), renderUsage()]);
   let t = null;
-  on('job', () => { clearTimeout(t); t = setTimeout(renderJobs, 250); });
+  on('job', j => { clearTimeout(t); t = setTimeout(() => { renderJobs(); if (['done', 'failed'].includes(j.status)) renderUsage(); }, 250); });
+  on('usage', () => renderUsage());
 });

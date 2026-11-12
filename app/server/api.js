@@ -8,7 +8,9 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { HttpError, readJSON } from './http.js';
 import { PATHS } from './repo.js';
-import { buildSession, parseScope, conceptsInScope, formatScope } from '../core/select.js';
+import { buildSession, parseScope, activeConceptsInScope, formatScope } from '../core/select.js';
+import { PRIORITIES } from '../core/focus.js';
+import { isoLocal } from '../core/util.js';
 import { attemptFields, resolveGrade, rubricOf } from '../core/grade.js';
 import { validateKB } from '../core/validate.js';
 import { pendingAttempts } from './tasks/review.js';
@@ -36,16 +38,19 @@ function tools() {
 function shortTopics(snap, plan, scope) {
   const t = Object.keys(plan.shortage);
   if (t.length) return t.sort();
-  return [...new Set(conceptsInScope(scope, snap.concepts, snap.questions).map(id => snap.index.byId.get(id)?.topic).filter(Boolean))].sort();
+  return [...new Set(activeConceptsInScope(scope, snap.concepts, snap.questions, snap.focus).map(id => snap.index.byId.get(id)?.topic).filter(Boolean))].sort();
 }
 
 function reviewView(snap, r) {
   const q = snap.qById.get(r.question_id);
   const a = snap.events.find(e => e.type === 'attempt' && e.id === r.attempt_id);
-  return { ...r, question: q ?? null, response: a?.response ?? null, rubric: q ? rubricOf(q) : [] };
+  // Follow-up questions written for this question's missed points (long answers).
+  const follow_ups = q ? snap.questions.filter(d => d.drill_of?.question_id === q.id)
+    .map(d => ({ id: d.id, point: d.drill_of.point, prompt: d.type === 'cloze' ? d.text : d.prompt })) : [];
+  return { ...r, question: q ?? null, response: a?.response ?? null, rubric: q ? rubricOf(q) : [], follow_ups };
 }
 
-export function registerApi(router, { store, jobs, automation, hub }) {
+export function registerApi(router, { store, jobs, automation, hub, usage }) {
   const snap = () => store.snapshot();
   const r = (m, p, h) => router.add(m, p, h);
 
@@ -56,12 +61,12 @@ export function registerApi(router, { store, jobs, automation, hub }) {
     const drafts = await listDrafts(store);
     return {
       config: s.config, automation: { ...automationConfig(s.config), ...automation.status() },
-      concepts: s.concepts, topics: [...new Set(s.concepts.map(c => c.topic))].sort(),
+      concepts: s.concepts, topics: [...new Set(s.concepts.map(c => c.topic))].sort(), focus: s.focus,
       sources: s.sources.map(({ plan, ingests, ...x }) => ({ ...x, parts: plan?.parts?.length ?? 0, ingested: ingests?.length ?? 0 })),
       stats: s.stats, concept_state: s.state.concepts, supply: s.supply,
       errors: s.errors, warnings: s.warnings.length,
       drafts_pending: drafts.filter(d => d.status === 'pending').length,
-      jobs: jobs.active(), tools: tools(), generated: s.generated,
+      jobs: jobs.active(), tools: tools(), generated: s.generated, usage: usage.status(),
     };
   });
 
@@ -80,14 +85,16 @@ export function registerApi(router, { store, jobs, automation, hub }) {
 
   r('GET', '/api/events', (req, res) => { hub.attach(req, res); });
 
+  r('GET', '/api/usage', async () => ({ ...usage.status(), app: await usage.appUsage(jobs.active()) }));
+
   // ------------------------------------------------------------- quiz
 
   r('GET', '/api/session/preview', async (req, res, p, url) => {
     const s = await snap();
     const scope = parseScope(url.searchParams.get('scope'));
     const size = int(url.searchParams.get('size'), 1, 200, s.config.session_size);
-    const plan = buildSession({ scope, size, concepts: s.concepts, questions: s.questions, state: s.state, config: s.config });
-    const ids = conceptsInScope(scope, s.concepts, s.questions);
+    const plan = buildSession({ scope, size, concepts: s.concepts, questions: s.questions, state: s.state, config: s.config, focus: s.focus });
+    const ids = activeConceptsInScope(scope, s.concepts, s.questions, s.focus);
     return {
       scope: formatScope(scope), size, concepts: ids.length,
       due: ids.filter(id => s.state.concepts[id]?.due_now).length,
@@ -101,7 +108,7 @@ export function registerApi(router, { store, jobs, automation, hub }) {
     const s = await snap();
     const scope = parseScope(body.scope);
     const size = int(body.size, 1, 200, s.config.session_size);
-    const plan = buildSession({ scope, size, concepts: s.concepts, questions: s.questions, state: s.state, config: s.config });
+    const plan = buildSession({ scope, size, concepts: s.concepts, questions: s.questions, state: s.state, config: s.config, focus: s.focus });
     return {
       id: randomUUID(), scope: formatScope(scope), size,
       items: plan.items.map(it => ({ ...it, question: s.qById.get(it.question_id) })),
@@ -157,6 +164,25 @@ export function registerApi(router, { store, jobs, automation, hub }) {
     const limit = int(url.searchParams.get('limit'), 1, 200, 30);
     const list = s.stats.recent_reviews.filter(x => !since || x.ts > since).slice(0, limit);
     return { reviews: list.map(x => reviewView(s, x)), newest: s.stats.recent_reviews[0]?.ts ?? null };
+  });
+
+  // Dispute one grade: Claude re-grades that answer once more, with the learner's note.
+  r('POST', '/api/reviews/:attempt/dispute', async (req, res, { attempt }) => {
+    const b = await readJSON(req);
+    const s = await snap();
+    const a = s.events.find(e => e.type === 'attempt' && e.id === attempt);
+    if (!a) throw notFound(`No attempt ${attempt}`);
+    if (!a.needs_review) throw bad('Only written answers are graded by Claude');
+    const note = String(b.note ?? '').trim().slice(0, 1000);
+    return { job: jobs.enqueue('review', { attempt_ids: [attempt], disputes: { [attempt]: note } }, { reason: 'dispute' }) };
+  });
+
+  // Re-grade every written answer from the last N days under the current grading rules.
+  r('POST', '/api/regrade', async req => {
+    const b = await readJSON(req);
+    const days = int(b.days, 1, 365, 7);
+    const since = isoLocal(new Date(Date.now() - days * 86400e3));
+    return { job: jobs.enqueue('review', { since }, { reason: `re-grade last ${days} days` }) };
   });
 
   r('POST', '/api/review', async () => {
@@ -346,6 +372,32 @@ export function registerApi(router, { store, jobs, automation, hub }) {
     const j = jobs.cancel(id);
     if (!j) throw notFound(`No job ${id}`);
     return { ok: true };
+  });
+
+  // Study focus: { topic, priority?, archived? } or { concept, archived }.
+  r('PUT', '/api/focus', async req => {
+    const b = await readJSON(req);
+    const s = await snap();
+    const today = isoLocal().slice(0, 10);
+    const doc = await store.updateFocus(d => {
+      d.topics ??= {}; d.concepts ??= {};
+      if (b.topic) {
+        if (!s.concepts.some(c => c.topic === b.topic || c.topic.startsWith(b.topic + '/'))) throw bad(`No topic ${b.topic}`);
+        const t = { ...(d.topics[b.topic] ?? {}) };
+        if (b.priority !== undefined) {
+          if (b.priority !== null && !PRIORITIES.includes(b.priority)) throw bad(`priority must be one of ${PRIORITIES.join(', ')}`);
+          if (!b.priority || b.priority === 'normal') delete t.priority; else t.priority = b.priority;
+        }
+        if (b.archived !== undefined) { if (b.archived) t.archived = today; else delete t.archived; }
+        if (Object.keys(t).length) d.topics[b.topic] = t; else delete d.topics[b.topic];
+      } else if (b.concept) {
+        const id = s.index.resolve(b.concept);
+        if (!id) throw bad(`No concept ${b.concept}`);
+        if (b.archived) d.concepts[id] = { archived: today }; else delete d.concepts[id];
+      } else throw bad('Send { topic, priority?, archived? } or { concept, archived }');
+      return d;
+    });
+    return { focus: doc };
   });
 
   r('GET', '/api/config', async () => ({ config: (await snap()).config, automation_defaults: AUTOMATION_DEFAULTS }));

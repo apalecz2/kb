@@ -20,6 +20,7 @@ these rules apply everywhere.
 | `drafts/` | Ingest drafts awaiting approval | The server only |
 | `derived/` | Rebuilt from the log; safe to delete | The server only |
 | `config.json` | Settings | The Settings page, or by hand |
+| `focus.json` | Topic priorities, archived topics and concepts | The Library and quiz pages, or by hand |
 | `app/` | The application: `core/` logic, `server/`, `web/` pages, `schemas/`, `prompts/`, `test/` | Change only when asked |
 
 ## Boundaries
@@ -131,6 +132,31 @@ review and approve the draft. In a Claude Code session, follow the same steps by
 
 ## Writing questions
 
+### What to ask
+
+Ask what a competent practitioner must understand, and what an interviewer for a role using this
+material would ask. Every question should pass the test: "would a good interviewer, or a senior
+colleague, care whether someone knows this?"
+
+- **Ask about:** why something works the way it does; when to use it and when not to; trade-offs
+  between alternatives; what goes wrong if it is misused or misconfigured; how to diagnose a
+  realistic problem; how two concepts interact; what to do in a concrete scenario.
+- **Prefer scenarios** to definitions: "Your deploy succeeded but users still see the old site.
+  What is the likely cause?" beats "What is a CDN?". Recall questions (difficulty 1) are fine for
+  terms and commands a practitioner uses daily.
+- **Do not ask trivia:** exact numbers, dates, version numbers, counts, names of people or
+  committees, the order of items in a list, which section or chapter says something, field
+  widths, default values nobody tunes, or wording quirks of the source. The only exception is a
+  fact the notes stress as practically important (e.g. a limit that commonly breaks things).
+- **No memorising lists.** Don't ask "name the five X". Ask about the one that matters in a
+  situation, or why the list is the way it is.
+- **Distractors and blanks test understanding**, not spelling: a plausible misconception, a
+  near-miss command, a common wrong assumption.
+- Where the material is not interview-relevant (personal study, hobbies, history), apply the
+  same spirit: ask what is worth remembering a year from now.
+
+### Format rules
+
 - Test one idea per question. Every question lists the concept IDs it tests in `concepts`.
 - Ground every question in the notes; cite the note anchor in `source`. The server sets
   `sources` from the citations in that section, which is what "quiz this source" uses.
@@ -143,19 +169,39 @@ review and approve the draft. In a Claude Code session, follow the same steps by
 - Short answer: phrase prompts so they can be graded against 2 to 4 specific key points, such as
   "why does X matter" or "what goes wrong if Y". "Explain X" is not allowed.
 - Long explanation: 4 to 6 key points covering the concept's core, its reasoning, and one
-  connection to a related concept.
+  connection to a related concept. Phrase it as an interview-style prompt ("Walk me through…",
+  "How would you…", "Compare…") and make each key point a distinct idea someone would naturally
+  say, not a detail only the source mentions. Bullet-point answers are fine; never require
+  prose structure.
 - Each key point is `{"point": "...", "concept": "<id>"}` and names exactly one concept, which
   must also be in the question's `concepts`.
+- Key points are the distinct ideas a knowledgeable person would naturally say, not a phrase
+  list. Never add a point that restates another ("this matters because…" after the point already
+  says why), or that needs the rubric's framing to hit. Only add a "why it matters" point when the
+  question asks why, and write it so any correct reason of that kind satisfies it.
+- When the question admits several valid answers ("one caveat", "an example", "a way to"), the key
+  point must accept any of them: "Names a valid caveat, such as needing to log in again or
+  replacing other groups without -a". Never ask for "one X" and grade only a specific X.
+- Ask for exactly what the rubric checks. If the rubric expects both what a command does and why
+  it is needed, the prompt asks both.
 - `model_answer` is a complete answer that hits every key point.
 - The explanation says why the answer is right, not just what it is.
 - `difficulty`: 1 recall, 2 application, 3 synthesis across concepts.
 
 ## Grading (review runs)
 
-- Mark a key point hit if the answer states the idea correctly in any wording. Do not require the
-  rubric's terms.
-- A point stated with a factual error is not hit.
-- Do not credit points that are only implied.
+- Grade understanding, not rubric matching. A key point is hit if the answer shows the learner
+  knows the idea: stated in any wording, or following directly and unambiguously from what they
+  wrote. A "why it matters" point is hit by any correct reason; when a question allows several
+  valid answers, any correct one hits the point.
+- A point that is present but incomplete is partial (it counts half). A point is missed only if it
+  is absent or stated with a factual error; vague gestures at the topic are not hits.
+- When a rubric is itself unfair (one specific answer where several are valid, a restated point,
+  trivia, or something the question didn't ask), say so in `rubric_issue`; the question is then
+  flagged and rewritten.
 - For each missed point, give one sentence on what was missing or wrong.
 - For long answers, add a two to three sentence comment on overall understanding.
+- Answers may be bullet points or fragments; judge the ideas, not the prose.
 - Report only which points were hit. Never output a score; the server computes it.
+- For long answers, write a follow-up question for each missed point (see the review prompt), so
+  the learner practises the gap instead of rewriting the whole answer.

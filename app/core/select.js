@@ -1,5 +1,6 @@
 // Builds a quiz session from scope, size and state. Pure.
-import { MISS } from './grade.js';
+import { MISS, FULL } from './grade.js';
+import { makeFocus, archivedButAsked, weightedMerge } from './focus.js';
 import { conceptIndex } from './schema.js';
 import { inTopic } from './util.js';
 
@@ -61,13 +62,52 @@ export function activeQuestions(questions, state) {
 }
 
 /**
- * Can this question be asked now? Not seen within `unseen_days`, unless the last attempt was a miss.
+ * Follow-up questions (`drill_of`) not yet answered fully right, counted per parent question.
+ * While a long question has open follow-ups, the follow-ups are asked instead of it.
  */
-export function isEligible(q, state, config, now = new Date()) {
+export function openDrills(questions, state) {
+  const out = new Map();
+  for (const q of questions) {
+    const parent = q.drill_of?.question_id;
+    if (!parent) continue;
+    const m = state.questions[q.id];
+    if (m?.retired || m?.last_score >= FULL) continue;
+    out.set(parent, (out.get(parent) ?? 0) + 1);
+  }
+  return out;
+}
+
+/**
+ * Can this question be asked now? Not seen within `unseen_days` (`long_answer.repeat_days` for
+ * long answers), unless the last attempt was a miss. A missed written answer (short or long)
+ * waits `written_retry_days` first, so other questions and follow-ups on the concept come up
+ * before the same prompt does. A long answer with open follow-ups waits until they are
+ * answered: practise the missed points, not the whole answer again.
+ * @param {Map} [drills]  openDrills(questions, state)
+ */
+export function isEligible(q, state, config, now = new Date(), drills = null) {
+  if (q.type === 'long' && drills?.get(q.id)) return false;
   const m = state.questions[q.id];
   if (!m || !m.last_ts) return true;
-  if (now - Date.parse(m.last_ts) >= (config.unseen_days ?? 14) * 86400000) return true;
-  return m.last_score != null && m.last_score < MISS; // last attempt was a miss
+  const days = q.type === 'long' ? (config.long_answer?.repeat_days ?? 30) : (config.unseen_days ?? 14);
+  const since = now - Date.parse(m.last_ts);
+  if (since >= days * 86400000) return true;
+  if (m.last_score == null || m.last_score >= MISS) return false;
+  // Last attempt was a miss: try again, but not straight away for written answers.
+  const written = q.type === 'short' || q.type === 'long';
+  return !written || since >= (config.written_retry_days ?? 3) * 86400000;
+}
+
+/**
+ * Concepts a session draws from: the scope, minus archived content the learner didn't ask for
+ * by name (see core/focus.js).
+ */
+export function activeConceptsInScope(scope, concepts, questions = [], focusDoc = null) {
+  const ids = conceptsInScope(scope, concepts, questions);
+  if (!focusDoc) return ids;
+  const focus = makeFocus(focusDoc, concepts);
+  const index = conceptIndex(concepts);
+  return ids.filter(id => !focus.conceptArchived(id) || archivedButAsked(focus, scope, id, x => index.resolve(x)));
 }
 
 /**
@@ -75,10 +115,12 @@ export function isEligible(q, state, config, now = new Date()) {
  * rewrite. Drives the "generate more" hints and automatic top-up.
  * @returns {{ [topic]: { concepts, active, ready, flagged } }}
  */
-export function supplyByTopic({ concepts, questions, state, config, now = new Date() }) {
+export function supplyByTopic({ concepts, questions, state, config, now = new Date(), focus: focusDoc = null }) {
   const index = conceptIndex(concepts);
+  const focus = makeFocus(focusDoc, concepts);
+  const drills = openDrills(questions, state);
   const out = {};
-  for (const c of concepts) out[c.topic] ??= { concepts: 0, active: 0, ready: 0, flagged: 0 };
+  for (const c of concepts) out[c.topic] ??= { concepts: 0, active: 0, ready: 0, flagged: 0, archived: focus.topicArchived(c.topic), priority: focus.topicPriority(c.topic) };
   for (const c of concepts) out[c.topic].concepts++;
   for (const q of questions) {
     const m = state.questions[q.id];
@@ -87,7 +129,7 @@ export function supplyByTopic({ concepts, questions, state, config, now = new Da
     for (const t of topics) {
       if (m?.flagged) { out[t].flagged++; continue; }
       out[t].active++;
-      if (isEligible(q, state, config, now)) out[t].ready++;
+      if (isEligible(q, state, config, now, drills)) out[t].ready++;
     }
   }
   return out;
@@ -96,9 +138,11 @@ export function supplyByTopic({ concepts, questions, state, config, now = new Da
 /**
  * @returns {{ items: [{question_id, concept_id, reason}], shortage: {topic: count}, scopeSize: number }}
  */
-export function buildSession({ scope, size, concepts, questions, state, config, now = new Date(), random = Math.random }) {
+export function buildSession({ scope, size, concepts, questions, state, config, now = new Date(), random = Math.random, focus: focusDoc = null }) {
   const index = conceptIndex(concepts);
-  const inScope = conceptsInScope(scope, concepts, questions);
+  const focus = makeFocus(focusDoc, concepts);
+  const inScope = activeConceptsInScope(scope, concepts, questions, focusDoc);
+  const drills = openDrills(questions, state);
   let active = activeQuestions(questions, state);
   if (scope.kind === 'source') active = active.filter(q => questionFromSource(q, scope.value));
 
@@ -109,7 +153,7 @@ export function buildSession({ scope, size, concepts, questions, state, config, 
     if (id) (qsFor.get(id) ?? qsFor.set(id, []).get(id)).push(q);
   }
 
-  const eligible = q => isEligible(q, state, config, now);
+  const eligible = q => isEligible(q, state, config, now, drills);
 
   // Rank concepts: due (most overdue first), then lowest recall, then new.
   const jitter = new Map(inScope.map(id => [id, random()]));
@@ -123,7 +167,8 @@ export function buildSession({ scope, size, concepts, questions, state, config, 
   due.sort((a, b) => Date.parse(state.concepts[a].due) - Date.parse(state.concepts[b].due));
   seen.sort((a, b) => (state.concepts[a].recall ?? 0) - (state.concepts[b].recall ?? 0));
   fresh.sort((a, b) => jitter.get(a) - jitter.get(b));
-  const ranked = [...due.map(id => [id, 'due']), ...seen.map(id => [id, 'weak']), ...fresh.map(id => [id, 'new'])];
+  // Higher-priority topics get a bigger share of the session (3 : 2 : 1 for high : normal : low).
+  const ranked = weightedMerge([...due.map(id => [id, 'due']), ...seen.map(id => [id, 'weak']), ...fresh.map(id => [id, 'new'])], ([id]) => focus.weightOf(id));
 
   // Concepts in scope with no question I can be asked right now, by topic.
   const shortage = {};
@@ -145,8 +190,9 @@ export function buildSession({ scope, size, concepts, questions, state, config, 
       if (picked.length >= size) break;
       const options = (qsFor.get(id) ?? []).filter(q => !usedQ.has(q.id) && eligible(q));
       if (options.length === 0) continue;
-      // Never-seen first, then the one seen longest ago; break ties randomly.
-      options.sort((a, b) => (lastSeen(state, a) - lastSeen(state, b)) || (qj(a) - qj(b)));
+      // Follow-ups on missed points first, then never-seen, then the one seen longest ago; ties random.
+      const gap = q => (q.drill_of && !(state.questions[q.id]?.last_score >= FULL) ? 0 : 1);
+      options.sort((a, b) => (gap(a) - gap(b)) || (lastSeen(state, a) - lastSeen(state, b)) || (qj(a) - qj(b)));
       usedQ.add(options[0].id);
       picked.push({ question_id: options[0].id, concept_id: id, reason, topic: index.byId.get(id).topic, pass });
     }

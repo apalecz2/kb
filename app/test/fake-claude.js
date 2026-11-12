@@ -2,11 +2,23 @@
 // Stand-in for `claude -p` in tests. Reads the prompt on stdin, looks at --json-schema to tell
 // which task is calling, and prints stream-json like the real CLI: an init line, one tool call,
 // and a result carrying structured_output. Answers are deterministic and valid.
+// Like the real CLI it reports the usage limit status. If the file named by FAKE_CLAUDE_LIMIT
+// exists, it is deleted and this call is refused by a usage limit that resets a second later.
 const args = process.argv.slice(2);
 const schema = JSON.parse(args[args.indexOf('--json-schema') + 1]);
 let prompt = '';
 process.stdin.on('data', d => { prompt += d; });
-process.stdin.on('end', () => {
+process.stdin.on('end', async () => {
+  const emit = o => process.stdout.write(JSON.stringify(o) + '\n');
+  const flag = process.env.FAKE_CLAUDE_LIMIT;
+  const fs = await import('node:fs');
+  if (flag && fs.existsSync(flag)) {
+    fs.unlinkSync(flag);
+    const resetsAt = Math.ceil(Date.now() / 1000) + 1;
+    emit({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt, rateLimitType: 'five_hour', overageStatus: 'rejected', isUsingOverage: false } });
+    emit({ type: 'result', subtype: 'success', is_error: true, result: `Claude AI usage limit reached|${resetsAt}` });
+    return;
+  }
   const props = schema.properties ?? {};
   let out;
   if (props.results) out = review();
@@ -14,16 +26,30 @@ process.stdin.on('end', () => {
   else if (props.parts) out = plan();
   else if (props.notes) out = ingest();
   else out = {};
-  const emit = o => process.stdout.write(JSON.stringify(o) + '\n');
   emit({ type: 'system', subtype: 'init', model: 'fake-model' });
+  emit({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', resetsAt: Math.ceil(Date.now() / 1000) + 3600, rateLimitType: 'five_hour', overageStatus: 'rejected', isUsingOverage: false } });
   emit({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: `${process.cwd()}/something.md` } }] } });
-  emit({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: out, total_cost_usd: 0.01, duration_ms: 5, modelUsage: { 'fake-model': {} } });
+  emit({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: out, total_cost_usd: 0.01, duration_ms: 5, usage: { input_tokens: 100, output_tokens: 50 }, modelUsage: { 'fake-model': {} } });
 });
 
 function review() {
   const items = JSON.parse(prompt.slice(prompt.indexOf('[', prompt.indexOf('Attempts (JSON):'))));
   // Hit the first key point only.
-  return { results: items.map(a => ({ attempt_id: a.attempt_id, points_hit: [0], missed: a.key_points.slice(1).map(k => ({ index: k.index, note: 'Not mentioned.' })), comment: a.type === 'long' ? 'Partial understanding.' : '' })) };
+  // Hit the first key point only; for long answers, write a follow-up for each missed point.
+  // A disputed answer is re-graded: every point hit but the last, which is partial, and the
+  // rubric is reported as unfair.
+  return { results: items.map(a => a.dispute ? ({
+    attempt_id: a.attempt_id, points_hit: a.key_points.slice(0, -1).map(k => k.index), points_partial: [a.key_points.at(-1).index],
+    missed: [{ index: a.key_points.at(-1).index, note: 'Only partly there.' }], comment: 'Fairer second look.',
+    rubric_issue: 'The rubric demands one specific caveat where several are valid.', drills: [],
+  }) : ({
+    attempt_id: a.attempt_id, points_hit: [0], missed: a.key_points.slice(1).map(k => ({ index: k.index, note: 'Not mentioned.' })),
+    comment: a.type === 'long' ? 'Partial understanding.' : '',
+    drills: a.follow_ups ? a.key_points.slice(1).filter(k => !a.has_follow_up.includes(k.index)).map(k => ({
+      index: k.index, type: 'short', prompt: `Follow-up on: ${k.point} (${Math.random()})`, explanation: 'Because.',
+      key_points: [k.point, 'Why it matters'], model_answer: k.point,
+    })) : [],
+  })) };
 }
 
 function generate() {

@@ -25,9 +25,11 @@ export function claudeExecutable() {
  * @param {string|null} [o.model]
  * @param {AbortSignal} [o.signal]
  * @param {(e: {kind: string, text: string}) => void} [o.onProgress]  tool calls as they happen
- * @returns {Promise<{ payload: any, model: string, cost_usd: number|null, duration_ms: number|null }>}
+ * @param {(info: object) => void} [o.onRateLimit]  each usage-limit report from the CLI (rate_limit_info)
+ * @returns {Promise<{ payload: any, model: string, cost_usd: number|null, tokens: number, duration_ms: number|null }>}
+ *   Rejects with err.rateLimited = true and err.resetsAt (ms) when a usage limit stopped the call.
  */
-export function runClaude({ prompt, schema, cwd, tools = [], allowed = [], model = null, signal, onProgress = () => {}, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+export function runClaude({ prompt, schema, cwd, tools = [], allowed = [], model = null, signal, onProgress = () => {}, onRateLimit = () => {}, timeoutMs = DEFAULT_TIMEOUT_MS }) {
   const exe = claudeExecutable();
   if (!exe) return Promise.reject(new Error('The `claude` CLI is not on PATH. Install Claude Code and log in (run `claude` once), then restart the server.'));
   const args = ['-p', '--output-format', 'stream-json', '--verbose', '--json-schema', JSON.stringify(schema),
@@ -38,7 +40,7 @@ export function runClaude({ prompt, schema, cwd, tools = [], allowed = [], model
 
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, argv, { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: process.env });
-    let buf = '', stderr = '', result = null, structured = null, usedModel = null, settled = false;
+    let buf = '', stderr = '', result = null, structured = null, usedModel = null, settled = false, limit = null;
     const finish = (err, val) => {
       if (settled) return;
       settled = true;
@@ -64,6 +66,10 @@ export function runClaude({ prompt, schema, cwd, tools = [], allowed = [], model
           onProgress({ kind: 'tool', text: describeTool(c.name, c.input, cwd) });
         }
       }
+      if (ev.type === 'rate_limit_event' && ev.rate_limit_info) {
+        limit = ev.rate_limit_info;
+        try { onRateLimit(limit); } catch { /* reporting must not break the call */ }
+      }
       if (ev.type === 'result') result = ev;
     };
     child.stdout.setEncoding('utf8');
@@ -78,9 +84,17 @@ export function runClaude({ prompt, schema, cwd, tools = [], allowed = [], model
     child.on('close', code => {
       line(buf);
       if (settled) return;
+      const text = String(result?.result ?? stderr ?? buf);
+      if (!result || result.is_error || result.subtype !== 'success') {
+        const limited = limit?.status === 'rejected' || /usage limit|limit reached|rate limit|out of (credits|usage)/i.test(text);
+        if (limited) {
+          const resetsAt = limit?.resetsAt ? limit.resetsAt * 1000 : Number(text.match(/\|(\d{10})\b/)?.[1] ?? 0) * 1000 || Date.now() + 15 * 60_000;
+          return finish(Object.assign(new Error(`Claude usage limit reached; resets ${new Date(resetsAt).toLocaleString()}`), { rateLimited: true, resetsAt, limit }));
+        }
+      }
       if (!result) return finish(new Error(`claude -p exited ${code} without a result: ${(stderr || buf).trim().slice(0, 1500)}`));
       if (result.is_error || result.subtype !== 'success') {
-        return finish(new Error(`claude -p failed (${result.subtype}): ${String(result.result ?? stderr).slice(0, 1500)}`));
+        return finish(new Error(`claude -p failed (${result.subtype}): ${text.slice(0, 1500)}`));
       }
       let payload = result.structured_output ?? structured;
       if (payload == null) {
@@ -89,7 +103,9 @@ export function runClaude({ prompt, schema, cwd, tools = [], allowed = [], model
         catch { return finish(new Error(`Could not parse Claude's reply as JSON: ${text.slice(0, 500)}`)); }
       }
       const fromUsage = Object.keys(result.modelUsage ?? {})[0];
-      finish(null, { payload, model: fromUsage ?? usedModel ?? model ?? 'claude', cost_usd: result.total_cost_usd ?? null, duration_ms: result.duration_ms ?? null });
+      const u = result.usage ?? {};
+      const tokens = (u.input_tokens ?? 0) + (u.output_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
+      finish(null, { payload, model: fromUsage ?? usedModel ?? model ?? 'claude', cost_usd: result.total_cost_usd ?? null, tokens, duration_ms: result.duration_ms ?? null });
     });
     child.stdin.on('error', () => { /* child exited early; reported on close */ });
     child.stdin.end(prompt);

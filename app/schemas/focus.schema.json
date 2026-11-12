@@ -1,0 +1,53 @@
+{
+  "$id": "focus.schema.json",
+  "type": "object",
+  "required": [
+    "v",
+    "topics",
+    "concepts"
+  ],
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "topics": {
+      "type": "object"
+    },
+    "concepts": {
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "topic": {
+      "type": "object",
+      "properties": {
+        "priority": {
+          "enum": [
+            "high",
+            "normal",
+            "low"
+          ]
+        },
+        "archived": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}"
+        }
+      },
+      "additionalProperties": false
+    },
+    "concept": {
+      "type": "object",
+      "required": [
+        "archived"
+      ],
+      "properties": {
+        "archived": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

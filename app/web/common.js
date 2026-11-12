@@ -9,6 +9,8 @@ export function topbar(current) {
   el.className = 'topbar';
   el.innerHTML = `<a class="brand" href="quiz.html">Study KB</a>
     <nav>${NAV.map(([href, label]) => `<a href="${href}"${href === current ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>
+    <span class="spacer"></span>
+    <a class="jobs-pill limit-pill hidden" id="limit-pill" href="activity.html#usage"></a>
     <a class="jobs-pill hidden" id="jobs-pill" href="activity.html" title="Background work"></a>`;
   document.body.prepend(el);
   const toasts = document.createElement('div');
@@ -25,10 +27,29 @@ export function topbar(current) {
     }
     renderPill();
   });
+  on('usage', renderLimit);
   on('open', async () => {
+    try { renderLimit(await api.usage()); } catch { /* optional */ }
     try { const { jobs } = await api.jobs(); active.clear(); for (const j of jobs) if (j.status === 'queued' || j.status === 'running') active.set(j.id, j); renderPill(); }
     catch { /* offline; the stream retries */ }
   });
+}
+
+/** Top-bar notice when Claude usage is near or over a limit. */
+function renderLimit(u) {
+  const pill = document.getElementById('limit-pill');
+  if (!pill) return;
+  const paused = u?.paused_until && Date.parse(u.paused_until) > Date.now();
+  pill.classList.toggle('hidden', !paused && !u?.near_limit);
+  pill.classList.toggle('bad', !!paused);
+  pill.textContent = paused ? `⏸ Claude limit reached · resumes ${clock(u.paused_until)}` : 'Near a Claude usage limit';
+  pill.title = paused ? 'Claude work is paused and will continue automatically when the limit resets.' : 'Automatic question top-ups are paused to leave room for grading.';
+}
+
+/** "3:40 PM", or "Thu 3:40 PM" when not today. */
+export function clock(ts) {
+  const d = new Date(ts), today = new Date().toDateString() === d.toDateString();
+  return d.toLocaleString([], { ...(today ? {} : { weekday: 'short' }), hour: 'numeric', minute: '2-digit' });
 }
 
 function renderPill() {

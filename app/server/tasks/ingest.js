@@ -92,7 +92,7 @@ export async function plan(ctx, { store, claude }) {
   });
   ctx.progress(`Planning ${s.title}`);
   const out = await claude({ prompt, schema: PLAN_OUT, cwd: store.repo.root, ...readOnly(s.id), model: files.config.ingest?.model ?? null, signal: ctx.signal, onProgress: p => ctx.log(p.text) });
-  ctx.cost(out.cost_usd);
+  ctx.cost(out.cost_usd, out.tokens);
   const parts = (out.payload.parts ?? []).filter(p => p.label?.trim() && p.focus?.trim()).slice(0, 200)
     .map((p, i) => ({ id: `p${String(i + 1).padStart(2, '0')}`, label: p.label.trim().slice(0, 120), focus: p.focus.trim() }));
   if (!parts.length) throw new Error('Claude returned no parts');
@@ -169,7 +169,7 @@ export async function ingest(ctx, { store, claude }) {
   for (const tryNo of [1, 2]) {
     ctx.progress(tryNo === 1 ? `Reading ${multi ? `${sources.length} sources` : s.title}${focus ? ` (${part?.label ?? 'focus'})` : ''}` : 'Fixing problems in the draft');
     const out = await claude({ prompt, schema: INGEST_OUT, cwd: store.repo.root, ...readOnly(...ids), model: files.config.ingest?.model ?? null, signal: ctx.signal, onProgress: x => ctx.log(x.text) });
-    ctx.cost(out.cost_usd);
+    ctx.cost(out.cost_usd, out.tokens);
     model = out.model;
     output = out.payload;
     files = await store.files();

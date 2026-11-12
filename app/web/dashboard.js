@@ -214,7 +214,7 @@ function mastery() {
     <div style="margin-bottom:8px"><span class="key"><i style="background:${col.new};border:1px solid var(--axis)"></i>new</span>
       <span class="key"><i style="background:${col.learning}"></i>learning</span><span class="key"><i style="background:${col.mastered}"></i>mastered</span></div>
     <table class="plain"><thead><tr><th>Topic</th><th style="width:40%"></th><th class="num">New</th><th class="num">Learning</th><th class="num">Mastered</th><th class="num">Recall</th></tr></thead><tbody>
-    ${rows.map(([t, s]) => `<tr><td><a href="quiz.html?scope=${encodeURIComponent('topic:' + t)}">${h(t)}</a></td>
+    ${rows.map(([t, s]) => `<tr class="${s.archived ? 'muted' : ''}"><td><a href="quiz.html?scope=${encodeURIComponent('topic:' + t)}">${h(t)}</a>${s.archived ? ' <span class="chip">archived</span>' : s.priority !== 'normal' ? ` <span class="chip">${h(s.priority)}</span>` : ''}</td>
       <td><div class="stackbar" title="${s.new} new, ${s.learning} learning, ${s.mastered} mastered">${['new', 'learning', 'mastered'].filter(k => s[k]).map(k =>
         `<div style="flex:${s[k]};background:${col[k]}"></div>`).join('')}</div></td>
       <td class="num">${s.new}</td><td class="num">${s.learning}</td><td class="num">${s.mastered}</td><td class="num">${pct(s.recall_avg)}</td></tr>`).join('')}
@@ -351,9 +351,16 @@ async function nodePanel(id) {
       <tr><td>Attempts · lapses</td><td class="num">${s.attempts} · ${s.lapses}</td></tr>
     </tbody></table>
     <div class="row" style="margin:12px 0"><a class="btn primary small" href="quiz.html?scope=${encodeURIComponent('concept:' + id)}">Quiz with neighbours</a>
-      <a class="btn small" href="${noteHref(c.note)}">Note</a></div>
+      <a class="btn small" href="${noteHref(c.note)}">Note</a>
+      <button class="small ghost" id="archive-concept">${s.archived ? 'Unarchive' : '✓ I know this'}</button></div>
+    ${s.archived ? '<p class="small muted">Archived: not asked in sessions unless you quiz it directly.</p>' : ''}
     ${s.history.length ? `<div class="small muted" style="margin-bottom:4px">History</div><table class="plain small"><tbody>
       ${s.history.slice().reverse().slice(0, 15).map(x => `<tr><td>${x.ts.slice(0, 10)}</td>
         <td title="${h(qText(x.question_id))}">${pct(x.score)}${x.status === 'pending' ? ' <span class="chip pending">pending</span>' : ''}</td><td>${ratingName[x.rating]}</td></tr>`).join('')}
     </tbody></table>` : '<p class="small muted">Not tested yet.</p>'}`;
+  const b = qs('#archive-concept');
+  if (b) action(b, async () => {
+    await api.focus({ concept: id, archived: !s.archived });
+    toast(s.archived ? `“${h(c.title)}” is back in your sessions.` : `Archived “${h(c.title)}”.`);
+  });
 }

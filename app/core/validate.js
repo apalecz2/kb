@@ -14,11 +14,12 @@ import { noteInfo } from './markdown.js';
  * @param {{records: Array, errors: Array}} kb.log   log/attempts.jsonl
  * @param {Map<string, string>} kb.notes  note path (notes/...) -> text
  * @param {Set<string>} [kb.sourceFiles]  existing paths under sources/, to check the registry
+ * @param {object} [kb.focusDoc]   focus.json
  * @returns {{ errors: string[], warnings: string[], questions: Array, events: Array, notes: Map }}
  *   questions and events are the records that passed validation; invalid ones are left out so
  *   they are never asked or replayed.
  */
-export function validateKB({ schemas, config, conceptsDoc, sourcesDoc, pool, log, notes, sourceFiles }) {
+export function validateKB({ schemas, config, conceptsDoc, sourcesDoc, pool, log, notes, sourceFiles, focusDoc }) {
   const errors = [], warnings = [];
   const info = new Map([...notes].map(([p, t]) => [p, noteInfo(t)]));
   const anchorError = ref => {
@@ -72,9 +73,24 @@ export function validateKB({ schemas, config, conceptsDoc, sourcesDoc, pool, log
     for (const id of n.citations) if (!sourceIds.has(id)) errors.push(`${path}: cites [@${id}], which is not in sources.json`);
   }
 
+  // Study focus: shape errors are errors; settings for topics or concepts that don't exist are warnings.
+  if (focusDoc && schemas.focus) {
+    errors.push(...validate(schemas.focus, focusDoc).map(e => `focus.json ${e}`));
+    const topicsInUse = new Set(concepts.map(c => c.topic));
+    for (const [t, v] of Object.entries(focusDoc.topics ?? {})) {
+      errors.push(...validate(schemas.focus.$defs.topic, v, schemas.focus).map(e => `focus.json topic ${t} ${e}`));
+      if (![...topicsInUse].some(u => u === t || u.startsWith(t + '/'))) warnings.push(`focus.json: topic ${t} has no concepts`);
+    }
+    for (const [id, v] of Object.entries(focusDoc.concepts ?? {})) {
+      errors.push(...validate(schemas.focus.$defs.concept, v, schemas.focus).map(e => `focus.json concept ${id} ${e}`));
+      if (!index.resolve(id)) warnings.push(`focus.json: concept ${id} does not exist`);
+    }
+  }
+
   // Questions
   for (const e of pool.errors) errors.push(`pool.jsonl line ${e.line}: ${e.message}`);
   const questions = [], qids = new Set();
+  const allIds = new Set(pool.records.map(r => r.id));
   for (const q of pool.records) {
     const errs = validate(schemas.question, q);
     if (!errs.length) {
@@ -85,6 +101,7 @@ export function validateKB({ schemas, config, conceptsDoc, sourcesDoc, pool, log
     }
     if (qids.has(q.id)) errs.push('duplicate id');
     qids.add(q.id);
+    if (q.drill_of && !allIds.has(q.drill_of.question_id)) errs.push(`drill_of: unknown question ${q.drill_of.question_id}`);
     if (errs.length) errors.push(...errs.map(e => `question ${q.id ?? '?'}: ${e}`));
     else questions.push(q);
   }

@@ -71,7 +71,7 @@ async function renderHome(soft) {
     <section class="card"><h2>Sources</h2>${sources.length > 1 ? '<p class="muted small">Tick closely related sources to ingest them together: one Claude call reads them all and writes one set of notes, citing each source where it contributes.</p>' : ''}
       ${sourcesTable(sources)}<div id="together"></div></section>
     <section class="card"><h2>Topics</h2>
-      <p class="muted small">Questions ready = not seen in the last ${kb.config.unseen_days} days. ${kb.automation.topup.enabled ? `Topics you study are topped up automatically when fewer than ${kb.automation.topup.min_ready} are ready.` : ''}</p>
+      <p class="muted small">Questions ready = can be asked now. <b>Priority</b> sets each topic's share of All-topics sessions (high gets about 3× low). <b>Archive</b> topics you know well to stop seeing them; their history is kept. ${kb.automation.topup.enabled ? `Topics you study are topped up automatically when fewer than ${kb.automation.topup.min_ready} are ready.` : ''}</p>
       ${topicsTable()}</section>`;
   const slot = app.querySelector('#add-slot');
   if (formState) slot.replaceWith(formState);
@@ -130,12 +130,22 @@ function topicsTable() {
   const rows = Object.entries(kb.supply).sort(([a], [b]) => a.localeCompare(b));
   if (!rows.length) return '<p class="muted">No topics yet. Ingest a source to create one.</p>';
   const n = kb.config.generate.default_n;
-  return `<table class="plain"><thead><tr><th>Topic</th><th class="num">Concepts</th><th class="num">Questions</th><th class="num">Ready</th><th class="num">Flagged</th><th></th></tr></thead><tbody>
-    ${rows.map(([t, s]) => `<tr><td>${h(t)}</td><td class="num">${s.concepts}</td><td class="num">${s.active}</td>
-      <td class="num">${s.ready}</td><td class="num">${s.flagged || ''}</td>
-      <td class="num" style="white-space:nowrap"><button class="small" data-gen="${h(t)}" ${busy(j => j.kind === 'generate' && j.params.topic === t) ? 'disabled' : ''}>${busy(j => j.kind === 'generate' && j.params.topic === t) ? 'Generating…' : `Generate ${n}`}</button>
-        <a class="btn small" href="quiz.html?scope=${encodeURIComponent('topic:' + t)}">Quiz</a></td></tr>`).join('')}
-  </tbody></table>`;
+  const live = rows.filter(([, s]) => !s.archived), archived = rows.filter(([, s]) => s.archived);
+  const generating = t => busy(j => j.kind === 'generate' && j.params.topic === t);
+  const mastered = t => { const x = kb.stats.topics[t]; return x && x.concepts > 0 && x.mastered === x.concepts; };
+  const row = ([t, s]) => `<tr class="${s.archived ? 'muted' : ''}">
+      <td>${h(t)}${!s.archived && mastered(t) ? ' <span class="chip good" title="Every concept is mastered">mastered</span>' : ''}</td>
+      <td class="num">${s.concepts}</td><td class="num">${s.active}</td><td class="num">${s.ready}</td><td class="num">${s.flagged || ''}</td>
+      <td>${s.archived ? '' : `<select class="small prio" data-topic="${h(t)}" aria-label="Priority of ${h(t)}">${['high', 'normal', 'low'].map(p => `<option value="${p}" ${s.priority === p ? 'selected' : ''}>${p}</option>`).join('')}</select>`}</td>
+      <td class="num" style="white-space:nowrap">${s.archived
+        ? `<button class="small" data-archive="${h(t)}" data-on="0">Unarchive</button>`
+        : `<button class="small" data-gen="${h(t)}" ${generating(t) ? 'disabled' : ''}>${generating(t) ? 'Generating…' : `Generate ${n}`}</button>
+          <a class="btn small" href="quiz.html?scope=${encodeURIComponent('topic:' + t)}">Quiz</a>
+          <button class="small ghost" data-archive="${h(t)}" data-on="1" title="Stop asking about this topic in All-topics sessions">Archive</button>`}</td></tr>`;
+  return `<table class="plain"><thead><tr><th>Topic</th><th class="num">Concepts</th><th class="num">Questions</th><th class="num">Ready</th><th class="num">Flagged</th><th>Priority</th><th></th></tr></thead><tbody>
+    ${live.map(row).join('')}</tbody></table>
+    ${archived.length ? `<details style="margin-top:12px"><summary class="small muted" style="cursor:pointer">${plural(archived.length, 'archived topic')}: not in All-topics sessions, due counts or top-ups</summary>
+      <table class="plain"><tbody>${archived.map(row).join('')}</tbody></table></details>` : ''}`;
 }
 
 function wireTopics() {
@@ -143,6 +153,16 @@ function wireTopics() {
     await api.generate({ topic: b.dataset.gen });
     b.textContent = 'Generating…';
     toast(`Writing ${kb.config.generate.default_n} questions for ${h(b.dataset.gen)}.`);
+  }));
+  app.querySelectorAll('.prio').forEach(sel => sel.addEventListener('change', async () => {
+    try { await api.focus({ topic: sel.dataset.topic, priority: sel.value }); toast(`${h(sel.dataset.topic)}: ${sel.value} priority.`); }
+    catch (e) { toast(`✗ ${h(e.message)}`, 'bad'); }
+  }));
+  app.querySelectorAll('[data-archive]').forEach(b => action(b, async () => {
+    const on = b.dataset.on === '1', t = b.dataset.archive;
+    await api.focus({ topic: t, archived: on });
+    toast(on ? `Archived ${h(t)}. Its history is kept; unarchive it any time below.` : `${h(t)} is back in your sessions.`);
+    renderRoute();
   }));
 }
 

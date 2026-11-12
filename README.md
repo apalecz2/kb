@@ -231,6 +231,16 @@ favouring concepts with the fewest questions and avoiding duplicates. Every ques
 against the schema, its concepts and its note anchor before it's added. The Activity page lists
 anything rejected, with reasons.
 
+### What questions ask
+
+Questions aim at what an interviewer, or a senior colleague, would care that you understand:
+why things work as they do, when to use what, trade-offs, what goes wrong, and short realistic
+scenarios. Trivia is excluded: exact numbers, dates, versions, counts, names, list order, default
+values and source wording, unless the notes stress them as practically important. The rules are
+under "What to ask" in `CLAUDE.md`, and generate checks every question against them before
+returning it. Questions written before this rule may still be trivia; flag them, and the next
+generate run for the topic rewrites them.
+
 ### Automatic top-up and rewrites
 
 After each session, for every topic you studied:
@@ -308,17 +318,72 @@ Your score (provisional until Claude has graded), concepts to revisit with links
 every question with its grade, and **Claude's feedback** on each written answer. The feedback
 appears on this screen as soon as grading finishes.
 
+## Long answers without the treadmill
+
+A long answer has 4 to 6 key points. Re-writing the whole answer until you hit every point is
+slow and mostly re-practises what you already know, so long answers work differently:
+
+- **Bullet points are fine.** Grading judges ideas, not prose.
+- **Mostly right counts.** Hitting `long_answer.full_at` of the points (default 75%, e.g. 3 of 4)
+  schedules the concept as a success. Below that it comes back sooner, as usual.
+- **Missed points become follow-ups.** In the same grading call, Claude writes a short
+  standalone question for each point you missed (skipping trivia). They appear under
+  "Claude's feedback" and come up in your next sessions, ahead of other questions on that concept.
+- **The long question rests.** It isn't asked again until its follow-ups are answered fully
+  right, and then not for `long_answer.repeat_days` (default 30). When it returns, it checks that
+  you can put the pieces together again.
+
+You practise the gap, not the essay.
+
+## Priority and archiving
+
+**Library → Topics** has a **Priority** for each topic, plus **Archive**:
+
+- **Priority** (high, normal, low) sets a topic's share of an *All topics* session, about
+  3 : 2 : 1. It applies to subtopics unless they set their own.
+- **Archive** a topic you know well to stop seeing it. Archived topics are left out of *All
+  topics* sessions, due counts and automatic top-ups, and listed under "archived topics".
+  Their history is kept, you can still quiz one by choosing it directly, and **Unarchive** brings
+  it back. A topic whose concepts are all mastered gets a **mastered** tag as a hint.
+- **✓ I know this** on a question (or in the dashboard's concept panel) archives just that
+  concept, with an Undo. Unarchive it from the dashboard's concept panel.
+
+These settings live in `focus.json`.
+
 ## Grading
 
 When a session ends, every pending written answer is sent to Claude in **one call** (batches of
-`review.chunk_size`). Claude gets no tools. For each answer it reports which key points you hit,
-writes one sentence for each miss, and adds a comment on long answers. **It never sets the
-score**: the server computes points hit ÷ total points. Invalid replies are retried once;
-anything still invalid stays pending for the next run.
+`review.chunk_size`). Claude gets no tools. **It never sets the score**: the server computes it
+from the points. Invalid replies are retried once; anything still invalid stays pending for the
+next run.
 
-**Claude's grade is final** and replaces your self-grade in stats and scheduling. The feedback
-shows your answer, each point hit (✓) or missed (✗), where you and Claude disagree, and Claude's
-notes. If the rubric itself is wrong, flag the question.
+**Grading is for understanding, not rubric matching.** For each key point Claude asks "does this
+answer show the learner knows this idea?":
+
+- **✓ Hit**: the idea is there in any wording, or follows clearly from what you wrote. A "why it
+  matters" point is hit by any correct reason. When a question allows several answers ("one
+  caveat", "an example"), any valid one counts.
+- **◐ Partly**: the idea is there but incomplete. It counts half.
+- **✗ Missed**: absent, or stated with a factual error. Only missed points of long answers get
+  follow-up questions.
+
+Your score is (hit + half of partly) ÷ points. The feedback shows your answer, each point's mark
+with a one-line note where it falls short, and where you and Claude disagree.
+
+**Dispute this grade** (under any feedback below 100%) sends the answer back for one more look,
+with an optional note such as "my caveat is also valid". Claude re-grades it under the same rules:
+it changes the grade if the answer deserves it and explains if not. The newest grade counts.
+
+**Unfair rubrics get fixed.** When Claude finds a rubric that wants one specific answer where
+several are valid, restates a point, tests trivia, or asks for something the question didn't, it
+flags the question. A flagged question is out of rotation until the next generate run for its
+topic rewrites it, which happens after your next session in that topic.
+
+**Re-grade last 7 days** (Activity) grades your recent written answers again under the current
+rules, if the old grades were harsher.
+
+**A missed written answer doesn't come straight back.** It waits `written_retry_days` (3), so
+other questions and follow-ups on the concept come first.
 
 To grade right away, use **Grade now** (quiz start screen or dashboard) or **Activity → Grade
 pending answers**.
@@ -362,6 +427,25 @@ grading) with its status, duration, Claude usage as reported by the CLI, and a l
 which files Claude read. Queued or running jobs can be cancelled. Jobs run one Claude call at a
 time; downloads run alongside. The page also shows **validation** results.
 
+### Claude usage and limits
+
+Every Claude call reports where you stand against your plan's limits: for each window (5-hour,
+weekly), whether you are within it, near it, or over it, and when it resets. The app uses this
+in three ways:
+
+- **When a limit is reached**, the job that hit it is not failed. It goes back in the queue, the
+  queue pauses, and everything resumes on its own when the limit resets. The top bar shows
+  "⏸ Claude limit reached · resumes 3:40 PM" meanwhile. Quizzing still works: answers are
+  saved and graded after the reset.
+- **When you are near a limit**, automatic question top-ups are skipped so what remains goes to
+  grading (`automation.save_quota`). Grading, and anything you start yourself, still runs.
+- **Activity → Claude usage** shows each window's status and reset time. It also shows this app's
+  own usage over the last 5 hours, today, 7 days and 30 days: jobs, tokens, and the API-equivalent
+  cost (hover a row for the split between grading, generating, ingesting and planning).
+
+Claude Code doesn't report the percentage of your plan used to other programs, so the app can't
+show it. Run `/usage` in Claude Code for that. The status shown is as of the last Claude call.
+
 **Settings** edits `config.json`:
 
 | Setting | Default | Meaning |
@@ -377,6 +461,11 @@ time; downloads run alongside. The page also shows **validation** results.
 | `automation.topup.enabled` | true | Top up topics after sessions |
 | `automation.topup.min_ready` / `n` / `cooldown_hours` | 5 / 10 / 12 | When, how many, how often |
 | `automation.rewrite_flagged` | true | Rewrite flagged questions after sessions |
+| `automation.save_quota` | true | Skip automatic top-ups while near or over a usage limit |
+| `long_answer.full_at` | 0.75 | Share of a long answer's points that counts as a success |
+| `long_answer.drills` | true | Write follow-up questions for missed points when grading |
+| `long_answer.repeat_days` | 30 | Days before a long question is asked again (once its follow-ups are done) |
+| `written_retry_days` | 3 | Days before a missed short or long answer is asked again |
 | `generate.default_n` | 20 | Questions per manual generate |
 | `generate.type_mix` | 35/20/30/15 | Relative weights of mc/cloze/short/long |
 | `ingest.generate_after` | 15 | Default questions to generate after approving a draft |
@@ -435,6 +524,7 @@ kb/
   CLAUDE.md            rules for every Claude run
   config.json          settings
   sources.json         source registry
+  focus.json           topic priorities and archived topics and concepts
   sources/<id>/        originals and extracted text, never edited
   notes/               markdown notes, by topic
   concepts.json        concept registry (the graph)
@@ -490,7 +580,8 @@ DNS/TLS knowledge base in `app/test/sample-kb/`, so they are unaffected.
 | Problem | Fix |
 | --- | --- |
 | "The `claude` CLI is not on PATH" | Install Claude Code, run `claude` once to log in, restart the server |
-| A job failed | Activity shows the error and log. Claude errors (rate limits, timeouts) are safe to retry; nothing was written |
+| A job failed | Activity shows the error and log. Claude errors (timeouts, network) are safe to retry; nothing was written |
+| "Claude limit reached" in the top bar | Your plan's usage limit is used up. Queued work continues automatically at the reset time shown; nothing needs doing |
 | Port in use | Another server is running, or use `--port` |
 | "N problems in the knowledge base" banner | Activity → Validation lists them. Invalid questions and events are skipped until fixed |
 | A draft has problems | Ask Claude to revise it (you can describe the fix), or discard it |

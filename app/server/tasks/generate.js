@@ -40,6 +40,27 @@ export function typeCounts(n, mix = {}) {
   return Object.fromEntries(Object.entries(out).filter(([, v]) => v));
 }
 
+/**
+ * Give validated questions their ids and append them; a question that `replaces` a flagged one
+ * also retires it. Ids are assigned under the lock from the pool as it is now, so concurrent
+ * writers can't collide. items: [{ q, replaces? }]. Returns the retire events written.
+ */
+export async function appendNewQuestions(store, items) {
+  const retires = [];
+  if (!items.length) return retires;
+  await store.repo.transaction(async () => {
+    const { records } = await store.repo.readJSONL(PATHS.pool);
+    let next = records.reduce((m, r) => Math.max(m, Number(/^q-(\d+)$/.exec(r.id ?? '')?.[1] ?? 0)), 0) + 1;
+    for (const a of items) {
+      a.q.id = `q-${String(next++).padStart(4, '0')}`;
+      if (a.replaces) retires.push({ type: 'retire', question_id: a.replaces, replaced_by: a.q.id });
+    }
+    await store.appendQuestions(items.map(a => a.q));
+    await store.appendEvents(retires);
+  });
+  return retires;
+}
+
 /** Sources a question draws on: citations in the note section it cites, else the note's frontmatter. */
 export function sourcesFor(q, snap) {
   const [path, anchor] = q.source.split('#');
@@ -116,7 +137,7 @@ export async function generate(ctx, { store, claude }, { dryRun = false } = {}) 
     allowed: ['Read(./**)', 'Glob(./**)', 'Grep(./**)'], model: snap.config.generate?.model ?? null, signal: ctx.signal,
     onProgress: p => ctx.log(p.text),
   });
-  ctx.cost(out.cost_usd);
+  ctx.cost(out.cost_usd, out.tokens);
   ctx.progress('Checking questions');
 
   const schemas = await loadSchemas();
@@ -157,17 +178,7 @@ export async function generate(ctx, { store, claude }, { dryRun = false } = {}) 
     if (raw.replaces) rewritten.add(raw.replaces);
   }
 
-  // Assign ids under the lock, from the pool as it is now, so concurrent writers can't collide.
-  await store.repo.transaction(async () => {
-    const { records } = await store.repo.readJSONL(PATHS.pool);
-    let next = records.reduce((m, r) => Math.max(m, Number(/^q-(\d+)$/.exec(r.id ?? '')?.[1] ?? 0)), 0) + 1;
-    for (const a of accepted) {
-      a.q.id = `q-${String(next++).padStart(4, '0')}`;
-      if (a.replaces) retires.push({ type: 'retire', question_id: a.replaces, replaced_by: a.q.id });
-    }
-    await store.appendQuestions(accepted.map(a => a.q));
-    await store.appendEvents(retires);
-  });
+  retires.push(...await appendNewQuestions(store, accepted));
 
   const byType = {};
   for (const { q } of accepted) byType[q.type] = (byType[q.type] ?? 0) + 1;

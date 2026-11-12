@@ -33,11 +33,20 @@ Output format, per question:
 - mc: `options` (4 strings) and `answer` (0-based index). Vary the position of the right answer.
 - cloze: `text` with exactly one `___`, and `accept` (accepted variants)
 - short: 2 to 4 `key_points`; long: 4 to 6 `key_points`. Each is {"point": "...", "concept": "<id>"}
-  and its concept must be in `concepts`. Also `model_answer`.
+  and its concept must be in `concepts`. Also `model_answer`. Key points are distinct ideas, never
+  a restatement of another point or a "this matters because" add-on the prompt didn't ask for. If
+  the prompt allows several valid answers ("one caveat", "an example"), the key point must accept
+  any valid one. The prompt must ask for everything the key points check.
 - `replaces`: only on a rewrite of a flagged question, the ID it replaces. Omit otherwise.
 
+Follow "What to ask" in CLAUDE.md: ask what an interviewer, or a senior colleague, would care
+that someone understands. Favour why, when, trade-offs, what goes wrong and realistic scenarios
+over definitions. Skip trivia entirely: exact numbers, dates, versions, counts, names, list order,
+default values and source wording. If a concept only offers trivia, write fewer questions rather
+than trivial ones. Before returning, check every question against that test and drop or rewrite
+any that fail.
+
 Notes may cite their sources inline as [@source-id ...]. Citations are not facts to test; do not
-quote them in prompts. Prefer questions about ideas a learner should understand and be able to
-use over trivia (exact option names, version numbers, dates) unless the notes stress them.
+quote them in prompts.
 
 Do not assign IDs. Do not write any files.

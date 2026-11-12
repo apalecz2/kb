@@ -4,12 +4,14 @@
 // - topup: after a session, generate questions for any topic it touched whose ready questions
 //   dropped below min_ready, at most once per cooldown_hours per topic.
 // - rewrite_flagged: the same generate run also rewrites that topic's flagged questions.
+// - save_quota: skip automatic top-ups while Claude reports you are near or over a usage limit.
 import { pendingAttempts } from './tasks/review.js';
 
 export const AUTOMATION_DEFAULTS = {
   review: { enabled: true, idle_seconds: 120 },
   topup: { enabled: true, min_ready: 5, n: 10, cooldown_hours: 12 },
   rewrite_flagged: true,
+  save_quota: true,
 };
 
 export function automationConfig(config) {
@@ -18,13 +20,15 @@ export function automationConfig(config) {
     review: { ...AUTOMATION_DEFAULTS.review, ...a.review },
     topup: { ...AUTOMATION_DEFAULTS.topup, ...a.topup },
     rewrite_flagged: a.rewrite_flagged ?? AUTOMATION_DEFAULTS.rewrite_flagged,
+    save_quota: a.save_quota ?? AUTOMATION_DEFAULTS.save_quota,
   };
 }
 
 export class Automation {
-  constructor({ store, jobs }) {
+  constructor({ store, jobs, usage = null }) {
     this.store = store;
     this.jobs = jobs;
+    this.usage = usage;
     this.timer = null;
     this.firesAt = null;
     this.lastTopup = new Map(); // topic -> time (ms) of the last automatic generate
@@ -77,10 +81,12 @@ export class Automation {
   /** Queue generate runs for topics that are short of questions or have flagged ones. */
   topup(topics, snap, cfg) {
     const out = [];
+    // Near or over a usage limit: leave the remaining quota for grading, which you are waiting on.
+    if (cfg.save_quota && this.usage?.nearLimit()) return out;
     const now = Date.now();
     for (const t of topics) {
       const s = snap.supply[t];
-      if (!s) continue;
+      if (!s || s.archived) continue; // archived topics are not studied, so not topped up
       const short = cfg.topup.enabled && s.ready < cfg.topup.min_ready;
       const flagged = cfg.rewrite_flagged && s.flagged > 0;
       if (!short && !flagged) continue;
