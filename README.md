@@ -417,6 +417,25 @@ reaches `mastered_stability_days`.
 A day counts toward the streak once you've answered `streak_threshold` questions (local time).
 The dashboard updates itself when grading finishes.
 
+### Streak repair and freezes
+
+Missing a day doesn't have to end a streak:
+
+- **Repair:** if a day falls short, answer more than the threshold on the next 2 days
+  (`streak.repair_window_days`). The extra answers fill in the missed day's shortfall. Say the
+  threshold is 10 and you did 3 yesterday: answer 17 today (10 for today, plus the 7 missing) and
+  yesterday counts again. A banner on the quiz and dashboard pages says how many more you need,
+  and the Today tile shows the repair target.
+- **Freezes:** every 7 streak days (`streak.freeze_every`) earns a freeze, up to 2 banked
+  (`streak.max_freezes`). A missed day you don't repair in time uses one automatically. The streak
+  continues, though the frozen day doesn't add to it. The Streak tile shows how many you have.
+- Until a missed day's repair window closes, the streak isn't broken, just at risk.
+
+The heatmap outlines repaired days in green, frozen days with a dashed border, and days you can
+still repair in amber. Everything is worked out from your answer log, so nothing has to be
+claimed or spent by hand. Set the repair window or the freeze interval to 0 in Settings to turn
+either off.
+
 Notes open in a built-in viewer at the right heading. Citations link to their source, and chips
 let you quiz each concept.
 
@@ -452,6 +471,7 @@ show it. Run `/usage` in Claude Code for that. The status shown is as of the las
 | --- | --- | --- |
 | `session_size` | 15 | Questions per session |
 | `streak_threshold` | 10 | Answers per day for a streak day |
+| `streak.repair_window_days` / `freeze_every` / `max_freezes` | 2 / 7 / 2 | Streak repair and freezes |
 | `unseen_days` | 14 | Don't repeat a question within this many days (unless missed) |
 | `mastered_stability_days` | 21 | Stability for "mastered" |
 | `fsrs.request_retention` | 0.9 | Target recall |

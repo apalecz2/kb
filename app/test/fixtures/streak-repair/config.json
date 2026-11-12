@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "schema_version": 1,
+  "streak_threshold": 3,
+  "session_size": 10,
+  "unseen_days": 14,
+  "fsrs": {
+    "request_retention": 0.9,
+    "maximum_interval": 365
+  },
+  "generate": {
+    "default_n": 5,
+    "type_mix": {
+      "mc": 1
+    }
+  },
+  "review": {
+    "chunk_size": 40
+  },
+  "streak": {
+    "repair_window_days": 2,
+    "freeze_every": 3,
+    "max_freezes": 2
+  }
+}

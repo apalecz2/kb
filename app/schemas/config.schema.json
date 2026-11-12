@@ -213,6 +213,26 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 60
+    },
+    "streak": {
+      "type": "object",
+      "properties": {
+        "repair_window_days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 7
+        },
+        "freeze_every": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60
+        },
+        "max_freezes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        }
+      }
     }
   }
 }

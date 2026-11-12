@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "concepts": [
+    {
+      "id": "x.one",
+      "title": "One",
+      "topic": "x/y",
+      "related": [],
+      "note": "notes/x/y.md#one"
+    }
+  ]
+}

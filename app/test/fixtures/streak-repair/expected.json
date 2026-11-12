@@ -1,0 +1,28 @@
+{
+  "tz": "America/New_York",
+  "now": "2026-10-12T20:00:00.000-04:00",
+  "stats": {
+    "today": "2026-10-12",
+    "streak": {
+      "current": 9,
+      "best": 9,
+      "today_met": true,
+      "today_count": 4,
+      "freezes": 1,
+      "repair": {
+        "day": "2026-10-10",
+        "deadline": "2026-10-12",
+        "more_today": 2,
+        "pending_days": 1
+      },
+      "status": {
+        "2026-10-03": "met",
+        "2026-10-04": "repaired",
+        "2026-10-06": "frozen",
+        "2026-10-09": "frozen",
+        "2026-10-10": "pending",
+        "2026-10-12": "met"
+      }
+    }
+  }
+}

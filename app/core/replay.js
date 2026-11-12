@@ -166,7 +166,7 @@ export function replay({ config, concepts, questions, events, now = new Date(), 
   reviews.sort(byTs).reverse();
 
   const pending = attempts.filter(a => a.status === 'pending').length;
-  const streak = computeStreak(days, today, threshold);
+  const streak = computeStreak(days, today, threshold, config.streak ?? {});
 
   const state = {
     v: 1, generated: isoLocal(now),
@@ -193,19 +193,79 @@ export function replay({ config, concepts, questions, events, now = new Date(), 
   return { state, stats, attempts, issues };
 }
 
-export function computeStreak(days, today, threshold) {
-  const met = d => (days[d]?.attempts ?? 0) >= threshold;
-  let current = 0;
-  let d = met(today) ? today : addDays(today, -1); // today not done yet doesn't break the streak
-  while (met(d)) { current++; d = addDays(d, -1); }
-  let best = 0, run = 0, prev = null;
-  for (const day of Object.keys(days).sort()) {
-    if (!met(day)) { run = 0; prev = day; continue; }
-    run = prev && addDays(prev, 1) === day && met(prev) ? run + 1 : 1;
-    best = Math.max(best, run);
-    prev = day;
+/**
+ * Streak days, with repair and freezes. Everything is derived from per-day answer counts, so the
+ * result is the same however often the log is replayed.
+ *
+ * - A day is **met** when it has at least `threshold` answers.
+ * - **Repair:** a missed day is made up by answering more than the threshold on the next
+ *   `repair_window_days` days. The surplus on those days fills the missed day's shortfall
+ *   (earliest missed day first). While its window is still open the day is **pending**: the
+ *   streak isn't broken yet.
+ * - **Freezes:** every `freeze_every` met (or repaired) days in a row earns a freeze, up to
+ *   `max_freezes` banked. A missed day whose repair window has closed uses one automatically
+ *   (**frozen**): the streak continues but the day doesn't add to it.
+ * - Today not being met yet never breaks the streak.
+ *
+ * @param {object} days       { 'YYYY-MM-DD': { attempts } }
+ * @param {string} today
+ * @param {number} threshold
+ * @param {object} [opts]     { repair_window_days = 2, freeze_every = 7, max_freezes = 2 }
+ * @returns {{ current, best, today_met, freezes, repair, status }}
+ *   repair: the earliest missed day that can still be repaired:
+ *     { day, deadline, more_today, pending_days } (more_today: answers needed today to repair it)
+ *   status: { day: 'met'|'repaired'|'frozen'|'missed'|'pending'|'open' } from the first active day
+ */
+export function computeStreak(days, today, threshold, opts = {}) {
+  const window = opts.repair_window_days ?? 2;
+  const freezeEvery = opts.freeze_every ?? 7;
+  const maxFreezes = opts.max_freezes ?? 2;
+  const count = d => days[d]?.attempts ?? 0;
+  const active = Object.keys(days).filter(d => count(d) > 0 && d <= today).sort();
+  const status = {};
+  if (!active.length) return { current: 0, best: 0, today_met: false, freezes: 0, repair: null, status };
+
+  const used = {}; // surplus already spent repairing earlier days
+  const surplus = d => Math.max(0, count(d) - threshold - (used[d] ?? 0));
+  let freezes = 0, toFreeze = 0, current = 0, best = 0, repair = null, pendingDays = 0;
+
+  for (let d = active[0]; d <= today; d = addDays(d, 1)) {
+    if (count(d) >= threshold) status[d] = 'met';
+    else if (d === today) status[d] = 'open';
+    else {
+      const deficit = threshold - count(d);
+      const after = [];
+      for (let k = 1; k <= window; k++) { const x = addDays(d, k); if (x <= today) after.push(x); }
+      const avail = after.reduce((a, x) => a + surplus(x), 0);
+      if (window > 0 && avail >= deficit) {
+        let need = deficit;
+        for (const x of after) { const take = Math.min(need, surplus(x)); used[x] = (used[x] ?? 0) + take; need -= take; }
+        status[d] = 'repaired';
+      } else if (window > 0 && addDays(d, window) >= today) {
+        status[d] = 'pending'; // can still be repaired
+        pendingDays++;
+        if (!repair) {
+          const todaySurplus = surplus(today);
+          repair = {
+            day: d, deadline: addDays(d, window),
+            // Reach the threshold today, then the rest of the shortfall on top.
+            more_today: Math.max(0, threshold - count(today)) + (deficit - (avail - todaySurplus)) - todaySurplus,
+          };
+        }
+      } else if (freezes > 0) { freezes--; status[d] = 'frozen'; }
+      else status[d] = 'missed';
+    }
+
+    const st = status[d];
+    if (st === 'met' || st === 'repaired') {
+      current++;
+      if (freezeEvery > 0 && ++toFreeze >= freezeEvery) { toFreeze = 0; freezes = Math.min(maxFreezes, freezes + 1); }
+    } else if (st === 'missed') { current = 0; toFreeze = 0; }
+    // frozen, pending and open keep the streak without adding to it
+    best = Math.max(best, current);
   }
-  return { current, best: Math.max(best, current), today_met: met(today) };
+  if (repair) repair.pending_days = pendingDays;
+  return { current, best, today_met: count(today) >= threshold, freezes, repair, status };
 }
 
 function groupByTopic(perConcept, topicOf) {

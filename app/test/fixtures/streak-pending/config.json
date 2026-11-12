@@ -25,5 +25,9 @@
   },
   "serve": {
     "port": 8765
+  },
+  "streak": {
+    "repair_window_days": 0,
+    "freeze_every": 0
   }
 }

@@ -106,6 +106,24 @@ export function escapeHtml(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+/** "Tuesday" for a YYYY-MM-DD day, "yesterday" or "today" when close. */
+export function dayName(day) {
+  const d = new Date(day + 'T12:00:00');
+  const diff = Math.round((new Date().setHours(12, 0, 0, 0) - d) / 86400e3);
+  return diff === 0 ? 'today' : diff === 1 ? 'yesterday' : d.toLocaleDateString(undefined, { weekday: 'long' });
+}
+
+/** Banner for a streak at risk: a missed day that can still be repaired. */
+export function streakRepairBanner(streak) {
+  const r = streak?.repair;
+  if (!r) return '';
+  const lastChance = dayName(r.deadline) === 'today';
+  const more = r.more_today > 0 ? `Answer <b>${r.more_today} more</b> today` : 'Keep going';
+  const when = lastChance ? ' Today is the last day to repair it.' : ` You can also make it up by the end of ${dayName(r.deadline)}.`;
+  return `<div class="banner warn">🔧 You missed your streak target ${dayName(r.day)}. ${more} to repair it and keep your ${streak.current}-day streak.${when}
+    ${streak.freezes ? ` If you don't, a streak freeze (${streak.freezes} left) covers it.` : ''}${r.pending_days > 1 ? ` (${r.pending_days} days need repairing.)` : ''}</div>`;
+}
+
 export const pct = x => (x == null ? '–' : `${Math.round(x * 100)}%`);
 export const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 

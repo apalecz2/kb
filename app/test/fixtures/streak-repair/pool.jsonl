@@ -1,0 +1,1 @@
+{"v": 1, "id": "q-0001", "type": "mc", "concepts": ["x.one"], "difficulty": 1, "prompt": "Pick A.", "options": ["A", "B", "C", "D"], "answer": 0, "explanation": "A is right.", "source": "notes/x/y.md#one", "created": "2026-10-01", "generator": "fixture"}

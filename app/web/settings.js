@@ -9,6 +9,9 @@ const GROUPS = [
   ['Quizzing', [
     ['session_size', 'Questions per session', 'int', '', { min: 1, max: 200 }],
     ['streak_threshold', 'Streak threshold', 'int', 'Answers in a day for it to count toward the streak.', { min: 1 }],
+    ['streak.repair_window_days', 'Repair window (days)', 'int', 'A missed day can be made up by answering more than the threshold on this many following days. 0 turns repair off.', { min: 0, max: 7 }],
+    ['streak.freeze_every', 'Earn a freeze every (days)', 'int', 'Streak days needed to earn a freeze, which covers a missed day automatically. 0 turns freezes off.', { min: 0, max: 60 }],
+    ['streak.max_freezes', 'Freezes you can bank', 'int', '', { min: 0, max: 10 }],
     ['unseen_days', 'Repeat after (days)', 'int', 'A question is not asked again within this many days unless you missed it.', { min: 0 }],
     ['mastered_stability_days', 'Mastered at (days)', 'num', 'FSRS stability at which a concept counts as mastered.', { min: 1 }],
     ['fsrs.request_retention', 'Target recall', 'num', 'FSRS schedules reviews so recall stays around this (0.7 to 0.99).', { min: 0.7, max: 0.99, step: 0.01 }],
@@ -58,7 +61,7 @@ function setPath(o, p, v) {
 
 boot(async app => {
   const { config, automation_defaults } = await api.config();
-  const LONG_DEFAULTS = { long_answer: { full_at: 0.75, drills: true, repeat_days: 30 }, written_retry_days: 3 };
+  const LONG_DEFAULTS = { long_answer: { full_at: 0.75, drills: true, repeat_days: 30 }, written_retry_days: 3, streak: { repair_window_days: 2, freeze_every: 7, max_freezes: 2 } };
   const value = p => getPath(config, p) ?? (p.startsWith('automation.') ? getPath({ automation: automation_defaults }, p) : getPath(LONG_DEFAULTS, p));
   const field = ([p, label, kind, hint, attrs = {}]) => {
     const id = `f-${p.replace(/\./g, '-')}`;

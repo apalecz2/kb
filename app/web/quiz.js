@@ -1,4 +1,4 @@
-import { topbar, boot, issuesBanner, escapeHtml as h, pct, plural, noteHref, localGet, localSet, action, toast, activeJobs } from './common.js';
+import { topbar, boot, issuesBanner, escapeHtml as h, pct, plural, noteHref, localGet, localSet, action, toast, activeJobs, streakRepairBanner } from './common.js';
 import { api, on, onKbChange } from './api.js';
 import { parseScope, formatScope } from '/core/select.js';
 import { clozeMatches, rubricOf, MISS, FULL } from '/core/grade.js';
@@ -49,6 +49,7 @@ function renderStart(scope, reviews) {
   const sources = kb.sources.filter(s => s.ingested);
   app.innerHTML = `
     ${issuesBanner(kb.errors)}
+    ${streakRepairBanner(kb.stats.streak)}
     ${reviews.length ? reviewedPanel(reviews) : ''}
     ${kb.concepts.length ? '' : `<div class="banner warn">No concepts yet. <a href="library.html">Add a source in the Library</a> to build notes and questions.</div>`}
     <section class="card">

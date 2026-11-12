@@ -1,4 +1,4 @@
-import { topbar, boot, issuesBanner, escapeHtml as h, pct, noteHref, action, toast, activeJobs } from './common.js';
+import { topbar, boot, issuesBanner, escapeHtml as h, pct, noteHref, action, toast, activeJobs, dayName, streakRepairBanner } from './common.js';
 import { api, on, onKbChange } from './api.js';
 import { addDays, isoWeek, daysBetween } from '/core/util.js';
 import { conceptIndex } from '/core/schema.js';
@@ -30,13 +30,16 @@ function render() {
   charts.splice(0).forEach(c => c.destroy());
   const s = kb.stats;
   app.innerHTML = `
-    ${issuesBanner(kb.issues)}
+    ${issuesBanner(kb.errors)}
+    ${streakRepairBanner(s.streak)}
     <div class="tiles">
       <div class="tile"><div class="label">Streak</div><div class="value">${s.streak.current} day${s.streak.current === 1 ? '' : 's'}</div>
-        <div class="sub">Best ${s.streak.best}</div></div>
+        <div class="sub">Best ${s.streak.best}${s.streak.freezes ? ` · <span title="A freeze covers a missed day automatically. You earn one every ${kb.config.streak?.freeze_every ?? 7} streak days.">❄ ${s.streak.freezes} freeze${s.streak.freezes === 1 ? '' : 's'}</span>` : ''}</div></div>
       <div class="tile"><div class="label">Today</div><div class="value">${s.streak.today_count} <span class="muted" style="font-size:1rem;font-weight:400">/ ${s.streak.threshold}</span></div>
         <div class="meter" role="meter" aria-valuemin="0" aria-valuemax="${s.streak.threshold}" aria-valuenow="${s.streak.today_count}"><div style="width:${Math.min(100, (s.streak.today_count / s.streak.threshold) * 100)}%"></div></div>
-        <div class="sub" style="margin-top:4px">${s.streak.today_met ? '✓ Streak day done' : `${s.streak.threshold - s.streak.today_count} more to keep the streak`}</div></div>
+        <div class="sub" style="margin-top:4px">${s.streak.repair && s.streak.repair.more_today > 0
+          ? `<span style="color:var(--warn)">🔧 ${s.streak.repair.more_today} more to repair ${dayName(s.streak.repair.day)}</span>`
+          : s.streak.today_met ? '✓ Streak day done' : `${s.streak.threshold - s.streak.today_count} more to keep the streak`}</div></div>
       <div class="tile"><div class="label">Due today</div><div class="value">${s.totals.due_today}</div>
         <div class="sub">${s.totals.due_now} due now · <a href="quiz.html?scope=all">quiz</a></div></div>
       <div class="tile"><div class="label">Pending reviews</div><div class="value">${s.totals.pending}</div>
@@ -112,12 +115,16 @@ function heatmap() {
   const first = addDays(today, -dow - 52 * 7);
   const bucket = n => (n === 0 ? null : n < th / 2 ? 0 : n < th ? 1 : n < th * 2 ? 3 : 5);
   const seq = i => `var(--seq-${i})`;
+  // Outline days the streak rules changed: made up, covered by a freeze, or still repairable.
+  const status = kb.stats.streak.status ?? {};
+  const ring = { repaired: 'stroke="var(--good)" stroke-width="1.5"', frozen: 'stroke="var(--s1)" stroke-width="1.5" stroke-dasharray="2 1.5"', pending: 'stroke="var(--warn)" stroke-width="1.5"' };
+  const STATUS_TEXT = { repaired: 'missed, then repaired', frozen: 'covered by a streak freeze', pending: 'missed, can still be repaired', missed: 'streak broken', met: 'streak day' };
   let rects = '', months = '', lastMonth = '';
   for (let d = first, i = 0; d <= today; d = addDays(d, 1), i++) {
     const col = Math.floor(i / 7), row = i % 7;
     const n = days[d]?.attempts ?? 0, b = bucket(n);
     rects += `<rect x="${col * step + 28}" y="${row * step + 16}" width="${cell}" height="${cell}" rx="2"
-      fill="${b == null ? 'var(--empty)' : seq(b)}" data-d="${d}" data-n="${n}"/>`;
+      fill="${b == null ? 'var(--empty)' : seq(b)}" ${ring[status[d]] ?? ''} data-d="${d}" data-n="${n}"/>`;
     const m = d.slice(0, 7);
     if (row === 0 && m !== lastMonth) {
       lastMonth = m;
@@ -128,14 +135,15 @@ function heatmap() {
   const width = 53 * step + 28 + 24;
   qs('#heatmap').innerHTML = `<svg width="${width}" height="${7 * step + 16}" role="img" aria-label="Activity heatmap">${months}${labels}${rects}</svg>
     <div class="heat-legend">0 <i style="background:var(--empty)"></i><i style="background:${seq(0)}"></i><i style="background:${seq(1)}"></i>
-      <i style="background:${seq(3)}"></i><i style="background:${seq(5)}"></i> ${th * 2}+ <span style="margin-left:8px">streak day = ${th}+</span></div>`;
+      <i style="background:${seq(3)}"></i><i style="background:${seq(5)}"></i> ${th * 2}+ <span style="margin-left:8px">streak day = ${th}+</span>
+      <span style="margin-left:10px"><i style="border:1.5px solid var(--good)"></i> repaired <i style="border:1.5px dashed var(--s1)"></i> freeze <i style="border:1.5px solid var(--warn)"></i> repairable</span></div>`;
   const svg = qs('#heatmap svg');
   svg.addEventListener('mousemove', e => {
     const r = e.target.closest('rect');
     if (!r) return hideTip();
     const d = r.dataset.d, n = Number(r.dataset.n), info = days[d];
     const date = new Date(d + 'T00:00:00Z').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
-    showTip(e, `<b>${n} question${n === 1 ? '' : 's'}</b> · ${date}${info?.final ? `<br><span class="muted">${pct(info.score_sum / info.final)} accuracy${info.pending ? `, ${info.pending} pending` : ''}</span>` : ''}`);
+    showTip(e, `<b>${n} question${n === 1 ? '' : 's'}</b> · ${date}${status[d] && status[d] !== 'met' ? `<br>${STATUS_TEXT[status[d]] ?? ''}` : ''}${info?.final ? `<br><span class="muted">${pct(info.score_sum / info.final)} accuracy${info.pending ? `, ${info.pending} pending` : ''}</span>` : ''}`);
   });
   svg.addEventListener('mouseleave', hideTip);
   qs('#heatmap').scrollLeft = 99999;
