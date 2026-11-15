@@ -2,6 +2,7 @@ import { topbar, boot, issuesBanner, escapeHtml as h, pct, noteHref, action, toa
 import { api, on, onKbChange } from './api.js';
 import { addDays, isoWeek, daysBetween } from '/core/util.js';
 import { conceptIndex } from '/core/schema.js';
+import { forceGraph } from './graphview.js';
 
 topbar('dashboard.html');
 const tip = document.getElementById('tooltip');
@@ -66,11 +67,22 @@ function render() {
         <div id="weakest"></div></section>
     </div>
 
-    <section class="card" style="margin-top:16px"><h2>Concept graph</h2>
-      <p class="desc">Colour is recall, size is attempts, grey is untested. Click a concept for its history.
-        <span style="margin-left:8px">low <span class="recall-scale" id="recall-scale"></span> high</span>
-        <span class="key" style="margin-left:10px"><i style="background:var(--empty);border:1px solid var(--axis)"></i>untested</span></p>
-      <div class="graph-wrap"><div id="graph"></div><div id="node-panel" class="muted">Select a concept.</div></div></section>`;
+    <section class="card" id="graph-card" style="margin-top:16px"><h2>Concept graph</h2>
+      <p class="desc">Colour is recall, size is attempts, grey is untested, shaded areas are topics.
+        <span style="margin-left:8px;white-space:nowrap">low <span class="recall-scale" id="recall-scale"></span> high</span>
+        <span class="key" style="margin-left:10px"><i style="background:var(--untested)"></i>untested</span></p>
+      <div class="graph-tools">
+        <input type="search" id="g-search" list="g-hits" placeholder="Find a concept…" aria-label="Find a concept">
+        <datalist id="g-hits"></datalist>
+        <span class="spacer"></span>
+        <button class="small" id="g-out" title="Zoom out (−)" aria-label="Zoom out">−</button>
+        <button class="small" id="g-in" title="Zoom in (+)" aria-label="Zoom in">+</button>
+        <button class="small" id="g-fit" title="Fit everything in view (0, or double-click the background)">Fit</button>
+        <button class="small" id="g-shake" title="Let the layout settle again">Re-settle</button>
+        <button class="small" id="g-full" aria-pressed="false">Full screen</button>
+      </div>
+      <div class="graph-wrap"><div id="graph"></div><div id="node-panel" class="muted">Select a concept.</div></div>
+      <p class="small muted" style="margin:8px 0 0">Scroll or pinch to zoom · drag the background to pan · drag a concept to move it · click a concept for its history · double-click to centre</p></section>`;
 
   pendingTile();
   heatmap();
@@ -207,9 +219,9 @@ function accuracy() {
       },
     },
   }));
-  qs('#acc-table').innerHTML = `<table class="plain small"><thead><tr><th>Week</th>${shown.map(s => `<th class="num">${h(s)}</th>`).join('')}</tr></thead><tbody>
+  qs('#acc-table').innerHTML = `<div class="table-scroll"><table class="plain small"><thead><tr><th>Week</th>${shown.map(s => `<th class="num">${h(s)}</th>`).join('')}</tr></thead><tbody>
     ${uniqWeeks.map(w => `<tr><td>${w}</td>${shown.map(s => { const v = value(s, w); return `<td class="num">${v ? `${pct(v.y)} <span class="muted">(${v.n})</span>` : '–'}</td>`; }).join('')}</tr>`).join('')}
-  </tbody></table>`;
+  </tbody></table></div>`;
 }
 
 // ------------------------------------------------------------ mastery
@@ -221,12 +233,13 @@ function mastery() {
   qs('#mastery').innerHTML = `
     <div style="margin-bottom:8px"><span class="key"><i style="background:${col.new};border:1px solid var(--axis)"></i>new</span>
       <span class="key"><i style="background:${col.learning}"></i>learning</span><span class="key"><i style="background:${col.mastered}"></i>mastered</span></div>
-    <table class="plain"><thead><tr><th>Topic</th><th style="width:40%"></th><th class="num">New</th><th class="num">Learning</th><th class="num">Mastered</th><th class="num">Recall</th></tr></thead><tbody>
+    <div class="table-scroll"><table class="plain fit"><thead><tr><th>Topic</th><th style="width:42%">New · learning · mastered</th><th class="num">Recall</th></tr></thead><tbody>
     ${rows.map(([t, s]) => `<tr class="${s.archived ? 'muted' : ''}"><td><a href="quiz.html?scope=${encodeURIComponent('topic:' + t)}">${h(t)}</a>${s.archived ? ' <span class="chip">archived</span>' : s.priority !== 'normal' ? ` <span class="chip">${h(s.priority)}</span>` : ''}</td>
       <td><div class="stackbar" title="${s.new} new, ${s.learning} learning, ${s.mastered} mastered">${['new', 'learning', 'mastered'].filter(k => s[k]).map(k =>
-        `<div style="flex:${s[k]};background:${col[k]}"></div>`).join('')}</div></td>
-      <td class="num">${s.new}</td><td class="num">${s.learning}</td><td class="num">${s.mastered}</td><td class="num">${pct(s.recall_avg)}</td></tr>`).join('')}
-    </tbody></table>`;
+        `<div style="flex:${s[k]};background:${col[k]}"></div>`).join('')}</div>
+        <div class="small muted" style="margin-top:2px;font-variant-numeric:tabular-nums">${s.new} · ${s.learning} · ${s.mastered}</div></td>
+      <td class="num">${pct(s.recall_avg)}</td></tr>`).join('')}
+    </tbody></table></div>`;
 }
 
 // ------------------------------------------------------------ calibration
@@ -234,12 +247,12 @@ function mastery() {
 function calibration() {
   const ag = kb.stats.calibration.agreement;
   const rows = Object.entries(ag).sort(([a], [b]) => a.localeCompare(b));
-  qs('#agreement').innerHTML = rows.length ? `<table class="plain"><thead><tr><th>Topic</th><th class="num">Reviewed</th><th class="num">Agreed</th><th class="num">You</th><th class="num">Claude</th></tr></thead><tbody>
+  qs('#agreement').innerHTML = rows.length ? `<div class="table-scroll"><table class="plain fit"><thead><tr><th>Topic</th><th class="num" title="Answers reviewed">Reviewed</th><th class="num">Agreed</th><th class="num" title="Your average self-grade">You</th><th class="num" title="Claude's average grade">Claude</th></tr></thead><tbody>
     ${rows.map(([t, a]) => {
       const bias = (a.self_sum - a.claude_sum) / a.n;
-      return `<tr><td>${h(t)}</td><td class="num">${a.n}</td><td class="num">${pct(a.agree / a.n)}</td>
-        <td class="num">${pct(a.self_sum / a.n)}</td><td class="num">${pct(a.claude_sum / a.n)}${Math.abs(bias) >= 0.1 ? ` <span class="chip pending">${bias > 0 ? 'you grade high' : 'you grade low'}</span>` : ''}</td></tr>`;
-    }).join('')}</tbody></table>`
+      return `<tr><td>${h(t)}${Math.abs(bias) >= 0.1 ? `<div><span class="chip pending">${bias > 0 ? 'you grade high' : 'you grade low'}</span></div>` : ''}</td><td class="num">${a.n}</td><td class="num">${pct(a.agree / a.n)}</td>
+        <td class="num">${pct(a.self_sum / a.n)}</td><td class="num">${pct(a.claude_sum / a.n)}</td></tr>`;
+    }).join('')}</tbody></table></div>`
     : '<p class="muted small">No reviewed answers yet. Written answers are graded by Claude after each session.</p>';
 
   const conf = kb.stats.calibration.confidence;
@@ -265,11 +278,11 @@ function weakest() {
     .filter(x => x.s.attempts > 0)
     // Right after a session every recall is near 100%, so break ties by the weaker memory (lower stability).
     .sort((a, b) => (a.s.recall - b.s.recall) || (a.s.stability - b.s.stability)).slice(0, 10);
-  qs('#weakest').innerHTML = list.length ? `<table class="plain"><thead><tr><th>Concept</th><th class="num">Recall</th><th class="num">Tries</th><th>Due</th><th></th></tr></thead><tbody>
-    ${list.map(({ c, s }) => `<tr><td><a href="${noteHref(c.note)}">${h(c.title)}</a><div class="small muted">${h(c.topic)}</div></td>
-      <td class="num">${pct(s.recall)}</td><td class="num">${s.attempts}</td><td class="small">${dueLabel(s)}</td>
-      <td class="num"><a class="btn small" href="quiz.html?scope=${encodeURIComponent('concept:' + c.id)}">Quiz this</a></td></tr>`).join('')}
-  </tbody></table>` : '<p class="muted small">Nothing tested yet.</p>';
+  qs('#weakest').innerHTML = list.length ? `<div class="table-scroll"><table class="plain fit"><thead><tr><th>Concept</th><th class="num">Recall</th><th>Due</th><th></th></tr></thead><tbody>
+    ${list.map(({ c, s }) => `<tr><td><a href="${noteHref(c.note)}">${h(c.title)}</a><div class="small muted">${h(c.topic)} · ${s.attempts} tr${s.attempts === 1 ? 'y' : 'ies'}</div></td>
+      <td class="num">${pct(s.recall)}</td><td class="small nowrap">${dueLabel(s)}</td>
+      <td class="num"><a class="btn small compact" href="quiz.html?scope=${encodeURIComponent('concept:' + c.id)}">Quiz</a></td></tr>`).join('')}
+  </tbody></table></div>` : '<p class="muted small">Nothing tested yet.</p>';
 }
 
 function dueLabel(s) {
@@ -280,65 +293,77 @@ function dueLabel(s) {
 
 // ------------------------------------------------------------ concept graph
 
+let gv = null, selectedId = null;
+
 function graph() {
+  gv?.destroy();
   const ramp = [0, 1, 2, 3, 4, 5].map(i => css(`--seq-${i}`));
   qs('#recall-scale').style.background = `linear-gradient(90deg, ${ramp.join(',')})`;
   const recallColor = r => ramp[Math.min(5, Math.floor(r * 6))];
-  const topics = [...new Set(kb.concepts.map(c => c.topic))];
+  const topics = [...new Set(kb.concepts.map(c => c.topic))].sort();
   const ids = new Set(kb.concepts.map(c => c.id));
-  const edges = new Set();
-  const els = [
-    ...topics.map(t => ({ data: { id: `topic:${t}`, label: t }, classes: 'topic' })),
-    ...kb.concepts.map(c => {
-      const s = kb.state.concepts[c.id];
-      return { data: { id: c.id, parent: `topic:${c.topic}`, label: c.title,
-        color: s.attempts ? recallColor(s.recall ?? 0) : css('--empty'),
-        size: 18 + 7 * Math.sqrt(s.attempts) } };
-    }),
-  ];
+  const links = [], seen = new Set();
   for (const c of kb.concepts) for (const r of c.related) {
     const t = kb.index.resolve(r);
     if (!t || !ids.has(t) || t === c.id) continue;
     const key = [c.id, t].sort().join('|');
-    if (edges.has(key)) continue;
-    edges.add(key);
-    els.push({ data: { id: `e:${key}`, source: c.id, target: t } });
+    if (seen.has(key)) continue;
+    seen.add(key);
+    links.push({ source: c.id, target: t });
   }
-  const ink = css('--ink') || '#111', muted = css('--muted'), line = css('--line-strong'), surf2 = css('--surface-2');
-  const cy = cytoscape({
-    container: qs('#graph'), elements: els, wheelSensitivity: 0.25, minZoom: 0.3, maxZoom: 3,
-    style: [
-      { selector: 'node', style: { 'background-color': 'data(color)', width: 'data(size)', height: 'data(size)', label: 'data(label)',
-          'font-size': 11, color: ink, 'text-valign': 'bottom', 'text-margin-y': 4, 'text-wrap': 'wrap', 'text-max-width': 110,
-          'border-width': 1, 'border-color': line } },
-      { selector: 'node.topic', style: { 'background-color': surf2, 'background-opacity': 0.5, 'border-color': line, 'border-width': 1,
-          label: 'data(label)', 'text-valign': 'top', 'text-halign': 'center', 'font-size': 11, color: muted, shape: 'round-rectangle', padding: 18 } },
-      { selector: 'edge', style: { width: 1.5, 'line-color': line, 'curve-style': 'bezier', opacity: 0.8 } },
-      { selector: 'node:selected', style: { 'border-width': 3, 'border-color': css('--accent') } },
-      { selector: '.faded', style: { opacity: 0.25 } },
-    ],
-    layout: {
-      name: 'cose', animate: false, padding: 24, randomize: false, numIter: 2500, nodeOverlap: 24,
-      componentSpacing: 80, nestingFactor: 0.6, gravity: 0.4, nodeRepulsion: () => 12000,
-      // Edges across topics are longer and looser so topic groups don't get pulled into each other.
-      idealEdgeLength: e => (e.source().parent().id() === e.target().parent().id() ? 70 : 220),
-      edgeElasticity: e => (e.source().parent().id() === e.target().parent().id() ? 120 : 20),
+  const host = qs('#graph');
+  if (!kb.concepts.length) { host.innerHTML = '<p class="muted" style="padding:16px">No concepts yet.</p>'; return; }
+  gv = forceGraph(host, {
+    nodes: kb.concepts.map(c => {
+      const s = kb.state.concepts[c.id];
+      return { id: c.id, label: c.title, group: c.topic,
+        color: s.attempts ? recallColor(s.recall ?? 0) : css('--untested'),
+        size: 5 + 2.2 * Math.sqrt(Math.min(s.attempts, 50)) };
+    }),
+    links,
+    groups: Object.fromEntries(topics.map((t, i) => [t, css(`--s${(i % 8) + 1}`)])),
+    theme: { ink: css('--ink'), muted: css('--muted'), line: css('--line-strong'), accent: css('--accent'), surface: css('--surface') },
+    onSelect: id => {
+      selectedId = id;
+      if (id) nodePanel(id);
+      else qs('#node-panel').innerHTML = '<span class="muted">Select a concept.</span>';
+    },
+    onHover: (n, e) => {
+      if (!n) return hideTip();
+      const s = kb.state.concepts[n.id];
+      showTip(e, `<b>${h(n.label)}</b><br><span class="muted">${h(n.group)}</span><br>${s.attempts ? `Recall ${pct(s.recall)} · ${s.attempts} attempt${s.attempts > 1 ? 's' : ''}` : 'Untested'}`);
     },
   });
-  cy.on('tap', 'node', e => {
-    const n = e.target;
-    if (n.hasClass('topic')) return;
-    cy.elements().removeClass('faded');
-    cy.elements().not(n.closedNeighborhood()).not(n.closedNeighborhood().parents()).addClass('faded');
-    nodePanel(n.id());
-  });
-  cy.on('tap', e => { if (e.target === cy) { cy.elements().removeClass('faded'); qs('#node-panel').innerHTML = '<span class="muted">Select a concept.</span>'; } });
-  cy.on('mouseover', 'node', e => {
-    if (e.target.hasClass('topic')) return;
-    const s = kb.state.concepts[e.target.id()];
-    showTip(e.originalEvent, `<b>${h(e.target.data('label'))}</b><br>${s.attempts ? `Recall ${pct(s.recall)} · ${s.attempts} attempt${s.attempts > 1 ? 's' : ''}` : 'Untested'}`);
-  });
-  cy.on('mouseout', 'node', hideTip);
+  if (selectedId && ids.has(selectedId)) { gv.select(selectedId); nodePanel(selectedId); }
+
+  qs('#g-in').onclick = () => gv.zoomIn();
+  qs('#g-out').onclick = () => gv.zoomOut();
+  qs('#g-fit').onclick = () => gv.fit();
+  qs('#g-shake').onclick = () => gv.reheat();
+  const card = qs('#graph-card'), full = qs('#g-full');
+  const setFull = on => {
+    card.classList.toggle('graph-full', on);
+    full.textContent = on ? 'Exit full screen' : 'Full screen';
+    full.setAttribute('aria-pressed', on);
+    document.body.style.overflow = on ? 'hidden' : '';
+    setTimeout(() => gv.fit(), 60);
+  };
+  full.onclick = () => setFull(!card.classList.contains('graph-full'));
+  card.onkeydown = e => { if (e.key === 'Escape' && card.classList.contains('graph-full')) setFull(false); };
+  const search = qs('#g-search'), hits = qs('#g-hits');
+  search.oninput = () => {
+    const found = gv.search(search.value);
+    hits.innerHTML = found.slice(0, 8).map(id => `<option value="${h(kb.index.byId.get(id).title)}"></option>`).join('');
+  };
+  search.onkeydown = e => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const q = search.value.trim().toLowerCase();
+    const found = gv.search(q);
+    const exact = found.find(id => kb.index.byId.get(id).title.toLowerCase() === q);
+    if (exact ?? found[0]) gv.focus(exact ?? found[0]);
+    else toast('No concept matches that.');
+  };
 }
 
 const qCache = new Map();
