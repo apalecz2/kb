@@ -15,6 +15,8 @@ state, so you can read, back up or version the folder like any other.
 - [Adding material](#adding-material)
 - [Questions](#questions)
 - [Taking a quiz](#taking-a-quiz)
+- [Long answers without the treadmill](#long-answers-without-the-treadmill)
+- [Priority and archiving](#priority-and-archiving)
 - [Grading](#grading)
 - [Dashboard](#dashboard)
 - [Activity and settings](#activity-and-settings)
@@ -282,12 +284,15 @@ Pages accept a scope in the URL, e.g. `quiz.html?scope=topic:networking/dns`,
 
 ### How a session is chosen
 
-1. Concepts that are **due**, most overdue first.
-2. Concepts you've tested, **lowest recall** first.
-3. **New** concepts.
+1. **Follow-up questions** from long answers you were graded on (see
+   [Long answers](#long-answers-without-the-treadmill)).
+2. Concepts that are **due**, most overdue first.
+3. Concepts you've tested, **lowest recall** first.
+4. **New** concepts.
 
 Each gets a question you haven't seen in `unseen_days`, unless you missed it last time. If the
-session still isn't full, concepts get a second question. In *All topics*, topics alternate.
+session still isn't full, concepts get a second question. In *All topics*, topics are interleaved
+by [priority](#priority-and-archiving), and archived topics and concepts are left out.
 
 ### Answering
 
@@ -406,7 +411,7 @@ reaches `mastered_stability_days`.
 
 | Panel | Shows |
 | --- | --- |
-| Header | Current and best streak, today's answers against the streak threshold, due today and due now, pending reviews (with **Grade now**) |
+| Header | Current and best streak with banked freezes, today's answers against the streak threshold (or the repair target), due today and due now, pending reviews (with **Grade now**) |
 | Activity | Heatmap of answers per day for the last 12 months |
 | Accuracy | Weekly average score per topic (final grades only), with a table view |
 | Topic mastery | Concepts new, learning and mastered per topic, plus average recall |
@@ -416,6 +421,9 @@ reaches `mastered_stability_days`.
 
 A day counts toward the streak once you've answered `streak_threshold` questions (local time).
 The dashboard updates itself when grading finishes.
+
+Notes open in a built-in viewer at the right heading. Citations link to their source, and chips
+let you quiz each concept.
 
 ### Streak repair and freezes
 
@@ -435,9 +443,6 @@ The heatmap outlines repaired days in green, frozen days with a dashed border, a
 still repair in amber. Everything is worked out from your answer log, so nothing has to be
 claimed or spent by hand. Set the repair window or the freeze interval to 0 in Settings to turn
 either off.
-
-Notes open in a built-in viewer at the right heading. Citations link to their source, and chips
-let you quiz each concept.
 
 ## Activity and settings
 

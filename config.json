@@ -21,7 +21,7 @@
   },
   "review": {
     "chunk_size": 40,
-    "model": null
+    "model": "claude-sonnet-5-5"
   },
   "serve": {
     "port": 8765,
@@ -42,6 +42,18 @@
       "n": 10,
       "cooldown_hours": 12
     },
-    "rewrite_flagged": true
-  }
+    "rewrite_flagged": true,
+    "save_quota": true
+  },
+  "streak": {
+    "repair_window_days": 2,
+    "freeze_every": 7,
+    "max_freezes": 2
+  },
+  "long_answer": {
+    "full_at": 0.75,
+    "drills": true,
+    "repeat_days": 30
+  },
+  "written_retry_days": 3
 }
