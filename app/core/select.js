@@ -2,15 +2,29 @@
 import { MISS, FULL } from './grade.js';
 import { makeFocus, archivedButAsked, weightedMerge } from './focus.js';
 import { conceptIndex } from './schema.js';
-import { inTopic } from './util.js';
+import { inTopic, dayOf, isoLocal } from './util.js';
 
-export const SCOPE_KINDS = ['topic', 'concept', 'source'];
+export const SCOPE_KINDS = ['topic', 'concept', 'source', 'recent'];
 
-/** Parse "all" | "topic:networking/dns" | "concept:dns.ttl" | "source:ddia". */
+/**
+ * What a session mixes: `balanced` keeps a share of every session for new concepts (within a
+ * daily limit) and fills the rest with due reviews; `new` puts every new concept first; `review`
+ * asks no new concepts.
+ */
+export const MIXES = ['balanced', 'new', 'review'];
+/** Defaults for config.session. */
+export const SESSION_DEFAULTS = { new_share: 0.4, new_per_day: 20, new_order: 'recent', review_ahead: true };
+export const NEW_ORDERS = ['recent', 'oldest', 'random'];
+
+export const sessionSettings = config => ({ ...SESSION_DEFAULTS, ...(config?.session ?? {}) });
+export const parseMix = m => (MIXES.includes(m) ? m : 'balanced');
+
+/** Parse "all" | "topic:networking/dns" | "concept:dns.ttl" | "source:ddia" | "recent:7" (days). */
 export function parseScope(s) {
   if (!s || s === 'all') return { kind: 'all' };
   const i = s.indexOf(':');
   const kind = s.slice(0, i), value = s.slice(i + 1);
+  if (kind === 'recent') return /^[1-9]\d{0,3}$/.test(value) ? { kind, value } : { kind: 'all' };
   if (SCOPE_KINDS.includes(kind) && value) return { kind, value };
   return { kind: 'all' };
 }
@@ -39,8 +53,16 @@ export function questionFromSource(q, sourceId) {
   return Array.isArray(q.sources) && q.sources.includes(sourceId);
 }
 
-export function conceptsInScope(scope, concepts, questions = []) {
+/**
+ * @param {object} [state]  replayed state; `recent` scopes need its `added` dates
+ */
+export function conceptsInScope(scope, concepts, questions = [], state = null, now = new Date()) {
   if (scope.kind === 'all') return concepts.map(c => c.id);
+  if (scope.kind === 'recent') {
+    // Added within the last N days, counting today as one.
+    const since = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (Number(scope.value) - 1));
+    return concepts.filter(c => { const a = state?.concepts?.[c.id]?.added; return a && Date.parse(a) >= since; }).map(c => c.id);
+  }
   if (scope.kind === 'topic') return concepts.filter(c => inTopic(c.topic, scope.value)).map(c => c.id);
   const index = conceptIndex(concepts);
   if (scope.kind === 'source') {
@@ -102,8 +124,8 @@ export function isEligible(q, state, config, now = new Date(), drills = null) {
  * Concepts a session draws from: the scope, minus archived content the learner didn't ask for
  * by name (see core/focus.js).
  */
-export function activeConceptsInScope(scope, concepts, questions = [], focusDoc = null) {
-  const ids = conceptsInScope(scope, concepts, questions);
+export function activeConceptsInScope(scope, concepts, questions = [], focusDoc = null, state = null, now = new Date()) {
+  const ids = conceptsInScope(scope, concepts, questions, state, now);
   if (!focusDoc) return ids;
   const focus = makeFocus(focusDoc, concepts);
   const index = conceptIndex(concepts);
@@ -135,13 +157,37 @@ export function supplyByTopic({ concepts, questions, state, config, now = new Da
   return out;
 }
 
+/** Concepts answered for the first time today (local time). */
+export function newToday(state, now = new Date()) {
+  const today = dayOf(isoLocal(now));
+  return Object.values(state.concepts ?? {}).filter(s => s.introduced && dayOf(s.introduced) === today).length;
+}
+
 /**
- * @returns {{ items: [{question_id, concept_id, reason}], shortage: {topic: count}, scopeSize: number }}
+ * Build a session. Concepts fall into four groups:
+ *
+ * - **followup**: has an open follow-up question on a point missed in a long answer;
+ * - **due**: FSRS says recall has dropped to the target; lowest predicted recall first;
+ * - **new**: never answered; ordered by `session.new_order` (newest material first by default);
+ * - **ahead**: answered before and not due yet. Reviewing these early adds little, so they only
+ *   fill space nothing else can (and not at all when `session.review_ahead` is off).
+ *
+ * In the `balanced` mix, `session.new_share` of the session is kept for new concepts, within
+ * `session.new_per_day`; follow-ups and due reviews get the rest. Either side fills the other's
+ * unused space. Topic priority orders concepts within each group. One question per concept;
+ * a concept gets a second question (`extra`) only when nothing else is left.
+ *
+ * Only concepts with a question that can be asked now are counted; the rest are in `shortage`.
+ *
+ * @returns {{ items: [{question_id, concept_id, reason, topic, pass, detail}], shortage: {topic: count},
+ *   scopeSize: number, plan: object }}  plan: the counts and limits behind the choice, for display.
  */
-export function buildSession({ scope, size, concepts, questions, state, config, now = new Date(), random = Math.random, focus: focusDoc = null }) {
+export function buildSession({ scope, size, mix = 'balanced', concepts, questions, state, config, now = new Date(), random = Math.random, focus: focusDoc = null }) {
+  mix = parseMix(mix);
+  const opts = sessionSettings(config);
   const index = conceptIndex(concepts);
   const focus = makeFocus(focusDoc, concepts);
-  const inScope = activeConceptsInScope(scope, concepts, questions, focusDoc);
+  const inScope = activeConceptsInScope(scope, concepts, questions, focusDoc, state, now);
   const drills = openDrills(questions, state);
   let active = activeQuestions(questions, state);
   if (scope.kind === 'source') active = active.filter(q => questionFromSource(q, scope.value));
@@ -154,35 +200,59 @@ export function buildSession({ scope, size, concepts, questions, state, config, 
   }
 
   const eligible = q => isEligible(q, state, config, now, drills);
+  const openFollowup = q => q.drill_of && !(state.questions[q.id]?.last_score >= FULL);
+  const cs = id => state.concepts?.[id];
 
-  // Rank concepts: due (most overdue first), then lowest recall, then new.
-  const jitter = new Map(inScope.map(id => [id, random()]));
-  const due = [], seen = [], fresh = [];
-  for (const id of inScope) {
-    const s = state.concepts[id];
-    if (!s || s.attempts === 0) fresh.push(id);
-    else if (s.due_now) due.push(id);
-    else seen.push(id);
-  }
-  due.sort((a, b) => Date.parse(state.concepts[a].due) - Date.parse(state.concepts[b].due));
-  seen.sort((a, b) => (state.concepts[a].recall ?? 0) - (state.concepts[b].recall ?? 0));
-  fresh.sort((a, b) => jitter.get(a) - jitter.get(b));
-  // Higher-priority topics get a bigger share of the session (3 : 2 : 1 for high : normal : low).
-  const ranked = weightedMerge([...due.map(id => [id, 'due']), ...seen.map(id => [id, 'weak']), ...fresh.map(id => [id, 'new'])], ([id]) => focus.weightOf(id));
-
-  // Concepts in scope with no question I can be asked right now, by topic.
+  // Group the concepts that can be asked now; the rest are short of questions.
+  const followup = [], due = [], fresh = [], ahead = [];
   const shortage = {};
+  let dueShort = 0;
   for (const id of inScope) {
-    if (!(qsFor.get(id) ?? []).some(eligible)) {
+    const options = (qsFor.get(id) ?? []).filter(eligible);
+    const s = cs(id);
+    if (!options.length) {
       const t = index.byId.get(id).topic;
       shortage[t] = (shortage[t] ?? 0) + 1;
+      if (s?.due_now) dueShort++;
+      continue;
     }
+    if (options.some(openFollowup)) followup.push(id);
+    else if (!s || !s.attempts) fresh.push(id);
+    else if (s.due_now) due.push(id);
+    else ahead.push(id);
+  }
+
+  const recall = id => cs(id)?.recall ?? 0;
+  const ts = x => (x ? Date.parse(x) : 0);
+  const order = new Map(concepts.map((c, i) => [c.id, i])); // registry order follows the notes
+  const jitter = new Map(inScope.map(id => [id, random()]));
+  followup.sort((a, b) => recall(a) - recall(b));
+  due.sort((a, b) => (recall(a) - recall(b)) || (ts(cs(a).due) - ts(cs(b).due)));
+  ahead.sort((a, b) => (recall(a) - recall(b)) || ((cs(a).stability ?? 0) - (cs(b).stability ?? 0)));
+  orderNew(fresh, opts.new_order, { added: id => cs(id)?.added, topic: id => index.byId.get(id).topic, order, jitter });
+
+  // Higher-priority topics get a bigger share of each group (3 : 2 : 1 for high : normal : low).
+  const tag = (ids, reason) => weightedMerge(ids, id => focus.weightOf(id)).map(id => [id, reason]);
+  const F = tag(followup, 'followup'), D = tag(due, 'due'), N = tag(fresh, 'new');
+  const A = opts.review_ahead ? tag(ahead, 'ahead') : [];
+
+  const introduced = newToday(state, now);
+  const perDay = opts.new_per_day > 0 ? opts.new_per_day : Infinity;
+  const newLeft = Math.max(0, perDay - introduced);
+  let ranked, newTarget = null;
+  if (mix === 'review') ranked = [...F, ...D, ...A];
+  else if (mix === 'new') ranked = [...N, ...F, ...D, ...A];
+  else {
+    const allowed = N.slice(0, newLeft);
+    newTarget = Math.min(allowed.length, Math.ceil(size * opts.new_share));
+    const reviews = [...F, ...D], rest = size - newTarget;
+    ranked = [...reviews.slice(0, rest), ...allowed.slice(0, newTarget), ...reviews.slice(rest), ...allowed.slice(newTarget), ...A];
   }
 
   const qJitter = new Map();
   const qj = q => qJitter.get(q.id) ?? qJitter.set(q.id, random()).get(q.id);
   const picked = [], usedQ = new Set();
-  // One question per concept per pass, in priority order. Later passes give concepts a second
+  // One question per concept per pass, in rank order. Later passes give concepts a second
   // (third, ...) question only while the session is still short and unused questions remain.
   for (let pass = 0; picked.length < size; pass++) {
     const before = picked.length;
@@ -191,10 +261,15 @@ export function buildSession({ scope, size, concepts, questions, state, config, 
       const options = (qsFor.get(id) ?? []).filter(q => !usedQ.has(q.id) && eligible(q));
       if (options.length === 0) continue;
       // Follow-ups on missed points first, then never-seen, then the one seen longest ago; ties random.
-      const gap = q => (q.drill_of && !(state.questions[q.id]?.last_score >= FULL) ? 0 : 1);
+      const gap = q => (openFollowup(q) ? 0 : 1);
       options.sort((a, b) => (gap(a) - gap(b)) || (lastSeen(state, a) - lastSeen(state, b)) || (qj(a) - qj(b)));
-      usedQ.add(options[0].id);
-      picked.push({ question_id: options[0].id, concept_id: id, reason, topic: index.byId.get(id).topic, pass });
+      const q = options[0], s = cs(id);
+      usedQ.add(q.id);
+      picked.push({
+        question_id: q.id, concept_id: id, reason: pass ? 'extra' : reason, topic: index.byId.get(id).topic, pass,
+        detail: { recall: s?.recall ?? null, due: s?.due ?? null, attempts: s?.attempts ?? 0, added: s?.added ?? null,
+          added_from: s?.added_from ?? [], question_last_seen: state.questions[q.id]?.last_ts ?? null },
+      });
     }
     if (picked.length === before) break;
   }
@@ -202,7 +277,43 @@ export function buildSession({ scope, size, concepts, questions, state, config, 
   // Keep first-pass priority ahead of repeats; interleave topics in global scope.
   const first = picked.filter(p => p.pass === 0), rest = picked.filter(p => p.pass > 0);
   const items = scope.kind === 'all' ? [...interleave(first), ...interleave(rest)] : picked;
-  return { items, shortage, scopeSize: inScope.length };
+
+  const counts = { followup: 0, due: 0, new: 0, ahead: 0, extra: 0 };
+  for (const it of items) counts[it.reason]++;
+  const plan = {
+    mix, size, counts,
+    available: { followup: F.length, due: D.length, new: N.length, ahead: ahead.length },
+    due_short: dueShort,
+    new_target: newTarget,
+    new_per_day: Number.isFinite(perDay) ? perDay : 0,
+    new_today: introduced,
+    new_left: Number.isFinite(newLeft) ? newLeft : null,
+    new_share: opts.new_share,
+    new_order: opts.new_order,
+    review_ahead: !!opts.review_ahead,
+  };
+  return { items, shortage, scopeSize: inScope.length, plan };
+}
+
+/**
+ * Order new concepts in place. `recent`: material added on the newest day first; `oldest`: the
+ * oldest day first. Within a day, topics take turns, and each topic keeps its registry order,
+ * which follows the notes, so a subject is learnt in the order it is written up.
+ */
+export function orderNew(ids, how, { added, topic, order, jitter }) {
+  if (how === 'random') { ids.sort((a, b) => jitter.get(a) - jitter.get(b)); return ids; }
+  const day = id => (added(id) ? dayOf(added(id)) : '');
+  const sign = how === 'oldest' ? 1 : -1;
+  ids.sort((a, b) => (day(a) === day(b) ? order.get(a) - order.get(b) : (day(a) < day(b) ? -sign : sign)));
+  const out = [];
+  for (let i = 0; i < ids.length;) {
+    let j = i;
+    while (j < ids.length && day(ids[j]) === day(ids[i])) j++;
+    out.push(...interleave(ids.slice(i, j).map(id => ({ id, topic: topic(id) }))).map(x => x.id));
+    i = j;
+  }
+  ids.splice(0, ids.length, ...out);
+  return ids;
 }
 
 function lastSeen(state, q) {

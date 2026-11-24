@@ -3,6 +3,7 @@ import { resolveGrade, ratingFor, selfScore, fullAtFor, FULL } from './grade.js'
 import { makeScheduler, stateName } from './scheduler.js';
 import { conceptIndex } from './schema.js';
 import { makeFocus } from './focus.js';
+import { conceptAdded } from './recency.js';
 import { dayOf, isoLocal, isoWeek, addDays } from './util.js';
 
 const byTs = (a, b) => (Date.parse(a.ts) - Date.parse(b.ts)) || (a._line ?? 0) - (b._line ?? 0);
@@ -15,9 +16,10 @@ const byTs = (a, b) => (Date.parse(a.ts) - Date.parse(b.ts)) || (a._line ?? 0) -
  * @param {Array}  p.events      valid events from attempts.jsonl, in file order
  * @param {Date}   p.now
  * @param {object} [p.focus]   focus.json: archived content is left out of due counts
+ * @param {Array}  [p.sources] sources.json .sources: ingest records date each concept (`added`)
  * @returns {{ state, stats, attempts, issues }}
  */
-export function replay({ config, concepts, questions, events, now = new Date(), focus: focusDoc = null }) {
+export function replay({ config, concepts, questions, events, now = new Date(), focus: focusDoc = null, sources = [] }) {
   const issues = [];
   const index = conceptIndex(concepts);
   const focus = makeFocus(focusDoc, concepts);
@@ -79,6 +81,7 @@ export function replay({ config, concepts, questions, events, now = new Date(), 
   }
 
   // Concept cards.
+  const added = conceptAdded(concepts, sources, questions);
   const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
   const conceptState = {};
   for (const c of concepts) {
@@ -97,6 +100,12 @@ export function replay({ config, concepts, questions, events, now = new Date(), 
       last_review: card?.last_review ? isoLocal(card.last_review) : null,
       attempts: h.length,
       full: h.filter(x => x.score >= FULL).length,
+      // How you've actually done lately: mean score of the last 3 answers. Unlike recall, this
+      // doesn't drift with time since the last review.
+      recent_score: h.length ? round(mean(h.slice(-3).map(x => x.score)), 4) : null,
+      added: added.get(c.id)?.ts ?? null,
+      added_from: added.get(c.id)?.sources ?? [],
+      introduced: h[0]?.ts ?? null,
       recall: recall == null ? null : round(recall, 4),
       mastery,
       archived: focus.conceptArchived(c.id),
@@ -143,11 +152,13 @@ export function replay({ config, concepts, questions, events, now = new Date(), 
       archived: focus.topicArchived(c.topic), priority: focus.topicPriority(c.topic), archived_concepts: 0 });
     if (s.archived) t.archived_concepts++;
     t.concepts++; t[s.mastery]++;
+    if (s.attempts > 0) t.started = (t.started ?? 0) + 1;
     if (s.recall != null) { t.recall_sum += s.recall; t.recall_n++; }
     if (s.due_now) t.due_now++;
     if (s.due_today) t.due_today++;
   }
   for (const t of Object.values(topics)) {
+    t.started ??= 0;
     t.recall_avg = t.recall_n ? round(t.recall_sum / t.recall_n, 4) : null;
     t.recall_sum = round(t.recall_sum, 4);
   }
@@ -182,6 +193,8 @@ export function replay({ config, concepts, questions, events, now = new Date(), 
       due_today: Object.values(conceptState).filter(s => s.due_today).length,
       concepts: concepts.length,
       tested: Object.values(conceptState).filter(s => s.attempts > 0).length,
+      not_started: Object.values(conceptState).filter(s => s.attempts === 0 && !s.archived).length,
+      new_today: Object.values(conceptState).filter(s => s.introduced && dayOf(s.introduced) === today).length,
       flags_open: [...qMeta.values()].filter(m => m.flagged).length,
     },
     days: roundDeep(days),

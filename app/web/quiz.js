@@ -1,12 +1,27 @@
 import { topbar, boot, issuesBanner, escapeHtml as h, pct, plural, noteHref, localGet, localSet, action, toast, activeJobs, streakRepairBanner } from './common.js';
 import { api, on, onKbChange } from './api.js';
-import { parseScope, formatScope } from '/core/select.js';
+import { parseScope, formatScope, parseMix } from '/core/select.js';
+import { dayOf, daysBetween } from '/core/util.js';
 import { clozeMatches, rubricOf, MISS, FULL } from '/core/grade.js';
 import { renderMarkdown } from '/core/markdown.js';
 
 topbar('quiz.html');
 const LAST_SEEN = 'kb.lastSeenReview';
 const TYPE_LABEL = { mc: 'multiple choice', cloze: 'fill in', short: 'short answer', long: 'explain' };
+// Why a question is in the session (core/select.js buildSession). Colours follow the chart palette order.
+const REASONS = {
+  due: { label: 'Due review', chip: 'due', color: 'var(--r-due)' },
+  new: { label: 'New', chip: 'new', color: 'var(--r-new)' },
+  followup: { label: 'Follow-up', chip: 'follow-up', color: 'var(--r-followup)' },
+  ahead: { label: 'Review ahead', chip: 'ahead', color: 'var(--r-ahead)' },
+  extra: { label: 'Extra', chip: 'extra', color: 'var(--r-extra)' },
+};
+const MIX_HELP = {
+  balanced: 'Keeps a share of the session for new concepts, within a daily limit; due reviews and follow-ups fill the rest.',
+  new: 'Every new concept in scope comes first, then reviews. The daily limit for new concepts doesn\'t apply.',
+  review: 'Only follow-ups and due reviews (and review ahead, if on). No new concepts.',
+};
+const RECENT_DAYS = [3, 7, 14, 30];
 let kb, session = null, app;
 
 const md = s => renderMarkdown(s ?? '').html;
@@ -33,9 +48,10 @@ async function start({ keepScope = false } = {}) {
   kb = await api.kb();
   const params = new URLSearchParams(location.search);
   const scope = keepScope && app.querySelector('#scope-kind') ? currentScope() : parseScope(params.get('scope') ?? localGet('kb.scope', 'all'));
+  const mix = keepScope && app.querySelector('#mix') ? app.querySelector('#mix').value : parseMix(params.get('mix') ?? localGet('kb.mix', 'balanced'));
   const lastSeen = localGet(LAST_SEEN, null);
   const { reviews } = await api.reviews(lastSeen);
-  renderStart(scope, reviews);
+  renderStart(scope, reviews, mix);
 }
 
 function currentScope() {
@@ -44,7 +60,7 @@ function currentScope() {
   return { kind, value: app.querySelector(`#scope-${kind}`).value };
 }
 
-function renderStart(scope, reviews) {
+function renderStart(scope, reviews, mix = 'balanced') {
   const topics = kb.topics;
   const sources = kb.sources.filter(s => s.ingested);
   app.innerHTML = `
@@ -61,6 +77,7 @@ function renderStart(scope, reviews) {
           <option value="topic">One topic</option>
           <option value="concept">One concept + related</option>
           ${sources.length ? '<option value="source">One source</option>' : ''}
+          <option value="recent">Recently added</option>
         </select>
         <label for="scope-topic" class="for-topic">Topic</label>
         <select id="scope-topic" class="for-topic">${topics.map(t => `<option>${h(t)}</option>`).join('')}</select>
@@ -69,19 +86,29 @@ function renderStart(scope, reviews) {
           kb.concepts.filter(c => c.topic === t).map(c => `<option value="${h(c.id)}">${h(c.title)}</option>`).join('')}</optgroup>`).join('')}</select>
         <label for="scope-source" class="for-source">Source</label>
         <select id="scope-source" class="for-source">${sources.map(s => `<option value="${h(s.id)}">${h(s.title)}</option>`).join('')}</select>
+        <label for="scope-recent" class="for-recent">Added in the last</label>
+        <select id="scope-recent" class="for-recent">${RECENT_DAYS.map(d => `<option value="${d}"${d === 7 ? ' selected' : ''}>${d} days</option>`).join('')}</select>
+        <label for="mix">Mix</label>
+        <div><select id="mix">
+          <option value="balanced">Balanced: new and due</option>
+          <option value="new">New material first</option>
+          <option value="review">Reviews only</option>
+        </select><div class="small muted" id="mix-help" style="margin-top:4px"></div></div>
         <label for="size">Questions</label>
         <input id="size" type="number" min="1" max="200" value="${kb.config.session_size}" style="width:90px">
       </div>
-      <p id="preview" class="muted small" style="margin:14px 0"></p>
+      <div id="preview" style="margin:14px 0"></div>
       <div id="shortage"></div>
       <div class="row"><button class="primary" id="go">Start</button><span class="muted small" id="status"></span></div>
     </section>
+    ${recentCard()}
     <section class="card">
       <h2>Due by topic</h2>
       ${dueTable()}
     </section>`;
 
-  const kind = app.querySelector('#scope-kind'), size = app.querySelector('#size');
+  const kind = app.querySelector('#scope-kind'), size = app.querySelector('#size'), mixSel = app.querySelector('#mix');
+  mixSel.value = parseMix(mix);
   kind.value = [...kind.options].some(o => o.value === scope.kind) ? scope.kind : 'all';
   if (scope.value) {
     const sel = app.querySelector(`#scope-${scope.kind}`);
@@ -89,12 +116,13 @@ function renderStart(scope, reviews) {
   }
   let timer = null;
   const update = () => {
-    for (const k of ['topic', 'concept', 'source']) app.querySelectorAll(`.for-${k}`).forEach(e => e.classList.toggle('hidden', kind.value !== k));
+    app.querySelector('#mix-help').textContent = MIX_HELP[mixSel.value];
+    for (const k of ['topic', 'concept', 'source', 'recent']) app.querySelectorAll(`.for-${k}`).forEach(e => e.classList.toggle('hidden', kind.value !== k));
     clearTimeout(timer);
     timer = setTimeout(async () => {
       const n = Number(size.value) || kb.config.session_size;
-      const p = await api.preview(formatScope(currentScope()), n);
-      app.querySelector('#preview').textContent = `${plural(p.concepts, 'concept')} in scope · ${p.due} due · ${p.fresh} new · ${plural(p.ready, 'question')} ready`;
+      const p = await api.preview(formatScope(currentScope()), n, mixSel.value);
+      renderPlan(p);
       app.querySelector('#go').disabled = p.ready === 0;
       renderShortage(p.short_topics, n - p.ready);
     }, 120);
@@ -105,11 +133,104 @@ function renderStart(scope, reviews) {
   action(app.querySelector('#go'), async () => {
     const sc = currentScope();
     localSet('kb.scope', formatScope(sc));
-    history.replaceState(null, '', `?scope=${encodeURIComponent(formatScope(sc))}`);
+    localSet('kb.mix', mixSel.value);
+    history.replaceState(null, '', `?scope=${encodeURIComponent(formatScope(sc))}&mix=${mixSel.value}`);
     markReviewsSeen(reviews[0]?.ts);
-    await beginSession(sc, Number(size.value) || kb.config.session_size);
+    await beginSession(sc, Number(size.value) || kb.config.session_size, mixSel.value);
   });
   app.querySelector('#dismiss-reviews')?.addEventListener('click', () => { markReviewsSeen(reviews[0]?.ts); app.querySelector('#reviewed').remove(); });
+}
+
+// ---------------------------------------------------------------- session plan
+
+const today = () => kb.stats.today;
+/** "today", "yesterday", "3 days ago", or for future days "tomorrow", "in 4 days". */
+function relDay(ts) {
+  if (!ts) return 'some time ago';
+  const d = daysBetween(today(), dayOf(ts));
+  return d === 0 ? 'today' : d === -1 ? 'yesterday' : d === 1 ? 'tomorrow' : d < 0 ? `${-d} days ago` : `in ${d} days`;
+}
+const sourceTitle = id => kb.sources.find(s => s.id === id)?.title ?? id;
+
+/** One line on why a concept is in the session. */
+function whyText(it) {
+  const d = it.detail ?? {};
+  switch (it.reason) {
+    case 'followup': return 'Follow-up on a point you missed in a long answer';
+    case 'due': return `Due ${relDay(d.due) === 'today' ? 'today' : relDay(d.due)} · predicted recall ${pct(d.recall)}`;
+    case 'new': return `New concept · added ${relDay(d.added)}${d.added_from?.length ? ` from ${d.added_from.slice(0, 2).map(sourceTitle).join(' + ')}` : ''}`;
+    case 'ahead': return `Due ${relDay(d.due)} · recall ${pct(d.recall)} · filling the session`;
+    case 'extra': return 'Second question on a concept already in this session';
+    default: return '';
+  }
+}
+
+const ORDER_TEXT = { recent: 'newest material first', oldest: 'oldest material first', random: 'in random order' };
+
+function renderPlan(p) {
+  const box = app.querySelector('#preview');
+  const { counts: c, available: a } = p.plan;
+  const total = p.items.length;
+  const keys = ['due', 'new', 'followup', 'ahead', 'extra'].filter(k => c[k]);
+  const lines = [];
+  if (!p.concepts) {
+    box.innerHTML = `<p class="small muted">${p.scope.startsWith('recent:') ? `Nothing was added in the last ${p.scope.slice(7)} days. Try a longer period.` : 'No concepts in scope.'}</p>`;
+    return;
+  }
+  if (c.followup) lines.push(`${plural(c.followup, 'follow-up')} on points you missed in long answers.`);
+  if (a.due || p.plan.due_short) {
+    let t = `${c.due} of ${plural(a.due, 'due review')}, lowest predicted recall first.`;
+    if (a.due > c.due) t += ' The rest stay due for next time.';
+    if (p.plan.due_short) t += ` ${plural(p.plan.due_short, 'more due concept')} ${p.plan.due_short === 1 ? 'has' : 'have'} no question ready.`;
+    lines.push(t);
+  }
+  if (p.mix === 'review') { if (a.new) lines.push(`New concepts are left out (${a.new} waiting).`); }
+  else if (a.new) {
+    let t = `${c.new} of ${plural(a.new, 'new concept')}, ${ORDER_TEXT[p.plan.new_order] ?? ''}.`;
+    if (p.mix === 'balanced') {
+      t += ` Up to ${pct(p.plan.new_share)} of a session is kept for new material`;
+      t += p.plan.new_per_day ? `; ${p.plan.new_today} of ${p.plan.new_per_day} new concepts started today.` : '.';
+      if (p.plan.new_left === 0) t += ' <b>Today\'s limit for new concepts is reached.</b> Choose “New material first” to keep going, or raise it in <a href="settings.html">Settings</a>.';
+    }
+    lines.push(t);
+  } else if (p.mix !== 'review') lines.push('No new concepts in scope.');
+  if (c.ahead) lines.push(`${c.ahead} not due yet, filling space nothing else could: reviewing early adds little to memory.`);
+  else if (!p.plan.review_ahead && total < p.size && a.ahead) lines.push(`Review ahead is off, so the session stops at ${total}.`);
+  if (c.extra) lines.push(`${plural(c.extra, 'second question')} on concepts already in the session.`);
+
+  box.innerHTML = `<div class="small muted">${plural(p.concepts, 'concept')} in scope · <b>${plural(total, 'question')}</b> planned</div>
+    ${total ? `<div class="plan-bar" role="img" aria-label="${keys.map(k => `${c[k]} ${REASONS[k].label}`).join(', ')}">${keys.map(k =>
+      `<div style="flex:${c[k]};background:${REASONS[k].color}" title="${c[k]} ${h(REASONS[k].label.toLowerCase())}"></div>`).join('')}</div>
+    <div class="plan-legend small">${keys.map(k => `<span><i style="background:${REASONS[k].color}"></i>${h(REASONS[k].label)} <b>${c[k]}</b></span>`).join('')}</div>` : ''}
+    <ul class="plan-why small">${lines.map(l => `<li>${l}</li>`).join('')}</ul>
+    ${total ? `<details class="small"><summary>Show the plan</summary><div class="table-scroll"><table class="plain fit"><thead><tr><th>#</th><th>Concept</th><th>Why</th></tr></thead><tbody>
+      ${p.items.map((it, i) => `<tr><td class="num muted">${i + 1}</td><td>${h(conceptTitle(it.concept_id))}<div class="muted">${h(it.topic)}</div></td>
+        <td><span class="reason-dot" style="background:${REASONS[it.reason]?.color}"></span>${h(whyText(it))}</td></tr>`).join('')}
+    </tbody></table></div></details>` : ''}`;
+}
+
+/** New material by ingest over the last 30 days, with how much of it you've started. */
+function recentCard() {
+  const groups = new Map();
+  for (const c of kb.concepts) {
+    const s = kb.concept_state[c.id];
+    if (!s?.added || s.archived || daysBetween(today(), dayOf(s.added)) < -30) continue;
+    // One row per ingest: the same sources in any order (each source keeps its own copy of the record).
+    const from = [...(s.added_from ?? [])].sort();
+    const key = from.join('+');
+    const g = groups.get(key) ?? groups.set(key, { source: s.added_from?.[0] ?? '', added: s.added, from, n: 0, new: 0, learning: 0, mastered: 0 }).get(key);
+    g.n++; g[s.mastery]++;
+    if (s.added > g.added) g.added = s.added;
+  }
+  const rows = [...groups.values()].sort((a, b) => b.added.localeCompare(a.added));
+  if (!rows.length) return '';
+  return `<section class="card"><h2>Recently added</h2>
+    <p class="desc small muted">Concepts from sources ingested in the last 30 days, and how many you've started.</p>
+    <div class="table-scroll"><table class="plain fit"><thead><tr><th>Source</th><th>Added</th><th class="num">Not started</th><th class="num">Learning</th><th class="num">Mastered</th><th></th></tr></thead><tbody>
+    ${rows.map(g => `<tr><td>${h(g.from.map(sourceTitle).join(' + ') || 'Hand-written')}</td><td class="nowrap small">${h(relDay(g.added))}</td>
+      <td class="num">${g.new ? `<b>${g.new}</b>` : 0}</td><td class="num">${g.learning}</td><td class="num">${g.mastered}</td>
+      <td class="num">${g.new && g.source ? `<a href="?scope=${encodeURIComponent('source:' + g.source)}&mix=new">learn</a>` : ''}</td></tr>`).join('')}
+    </tbody></table></div></section>`;
 }
 
 function updateStatus() {
@@ -208,8 +329,8 @@ document.addEventListener('click', e => {
 
 // ---------------------------------------------------------------- session
 
-async function beginSession(scope, size) {
-  const s = await api.startSession(formatScope(scope), size);
+async function beginSession(scope, size, mix) {
+  const s = await api.startSession(formatScope(scope), size, mix);
   session = { ...s, i: 0, results: [], done: false };
   renderQuestion();
 }
@@ -228,12 +349,13 @@ function renderQuestion() {
         <span class="muted small">Question ${session.i + 1} of ${session.items.length}</span>
         <span class="chip">${h(item.topic)}</span>
         <span class="chip">${h(TYPE_LABEL[q.type])}</span>
-        <span class="chip">${h({ due: 'due', weak: 'weak', new: 'new' }[item.reason])}</span>
+        <span class="chip" title="${h(whyText(item))}"><span class="reason-dot" style="background:${REASONS[item.reason]?.color}"></span>${h(REASONS[item.reason]?.chip ?? item.reason)}</span>
         <span class="spacer"></span>
         <button class="ghost small" id="know-btn" title="Archive this concept: stop asking about it">✓ I know this</button>
         <button class="ghost small" id="flag-btn" title="Report a wrong, ambiguous or badly written question">⚑ Flag</button>
         <button class="ghost small" id="end-btn">End session</button>
       </div>
+      <div class="why small muted">Why this question: ${h(whyText(item))}</div>
       <div id="flagbox"></div>
       ${q.type === 'cloze' ? '' : `<div class="q-prompt">${md(q.prompt)}</div>`}
       <div id="answer"></div>

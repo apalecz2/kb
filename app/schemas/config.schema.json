@@ -233,6 +233,37 @@
           "maximum": 10
         }
       }
+    },
+    "session": {
+      "type": "object",
+      "description": "How sessions mix new material and reviews (see core/select.js buildSession).",
+      "properties": {
+        "new_share": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Share of a balanced session kept for new concepts."
+        },
+        "new_per_day": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500,
+          "description": "Most new concepts introduced per day in balanced sessions. 0 means no limit."
+        },
+        "new_order": {
+          "enum": [
+            "recent",
+            "oldest",
+            "random"
+          ],
+          "description": "Which new concepts come first."
+        },
+        "review_ahead": {
+          "type": "boolean",
+          "description": "Fill leftover space with concepts that are not due yet."
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

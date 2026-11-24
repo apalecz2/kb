@@ -92,7 +92,7 @@ export class Store {
 
     const v = validateKB(files);
     const concepts = files.conceptsDoc.concepts ?? [];
-    const result = replay({ config: files.config, concepts, questions: v.questions, events: v.events, now, focus: files.focusDoc });
+    const result = replay({ config: files.config, concepts, questions: v.questions, events: v.events, now, focus: files.focusDoc, sources: files.sourcesDoc.sources ?? [] });
     const snapshot = {
       config: files.config,
       concepts,

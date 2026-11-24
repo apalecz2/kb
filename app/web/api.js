@@ -25,8 +25,8 @@ export function upload(file) {
 const q = params => new URLSearchParams(Object.entries(params).filter(([, v]) => v != null)).toString();
 export const api = {
   kb: () => get('/api/kb'),
-  preview: (scope, size) => get(`/api/session/preview?${q({ scope, size })}`),
-  startSession: (scope, size) => post('/api/sessions', { scope, size }),
+  preview: (scope, size, mix) => get(`/api/session/preview?${q({ scope, size, mix })}`),
+  startSession: (scope, size, mix) => post('/api/sessions', { scope, size, mix }),
   endSession: id => post(`/api/sessions/${encodeURIComponent(id)}/end`),
   session: id => get(`/api/sessions/${encodeURIComponent(id)}`),
   attempt: body => post('/api/attempts', body),

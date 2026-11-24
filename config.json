@@ -55,5 +55,11 @@
     "drills": true,
     "repeat_days": 30
   },
-  "written_retry_days": 3
+  "written_retry_days": 3,
+  "session": {
+    "new_share": 0.4,
+    "new_per_day": 20,
+    "new_order": "recent",
+    "review_ahead": true
+  }
 }

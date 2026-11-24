@@ -44,8 +44,10 @@ export function archivedButAsked(focus, scope, id, resolve = x => x) {
 }
 
 /**
- * Merge items from several priority classes so higher priority gets more of the front of the
- * list: smooth weighted round robin, keeping each class's own order.
+ * Merge items from several priority classes so each item's share of the front of the list is
+ * proportional to its weight: smooth weighted round robin, keeping each class's own order.
+ * A class's weight is its item weight times the items it has left, so a single low-priority
+ * topic doesn't get a whole class's share against many normal ones.
  * @param {Array} items  in priority-blind order
  * @param {(item) => number} weightOf
  */
@@ -60,9 +62,10 @@ export function weightedMerge(items, weightOf) {
   const out = [];
   while (out.length < items.length) {
     const live = queues.filter(q => q.list.length);
-    for (const q of live) q.cur += q.w;
+    const share = q => q.w * q.list.length;
+    for (const q of live) q.cur += share(q);
     const best = live.reduce((a, b) => (b.cur > a.cur ? b : a));
-    best.cur -= live.reduce((a, q) => a + q.w, 0);
+    best.cur -= live.reduce((a, q) => a + share(q), 0);
     out.push(best.list.shift());
   }
   return out;

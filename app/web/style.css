@@ -147,3 +147,20 @@ a.cite { font-size: 0.78em; text-decoration: none; background: var(--surface-2);
   main { padding: 16px 16px 48px; }
   .card { overflow-x: auto; padding: 16px; }
 }
+
+/* Session plan (quiz start screen). Reason colours follow the chart palette's fixed order. */
+:root { --r-due: #2a78d6; --r-new: #eb6834; --r-followup: #1baf7a; --r-ahead: #eda100; --r-extra: #b5b3aa; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --r-due: #3987e5; --r-new: #d95926; --r-followup: #199e70; --r-ahead: #c98500; --r-extra: #6e6c66; }
+}
+:root[data-theme="dark"] { --r-due: #3987e5; --r-new: #d95926; --r-followup: #199e70; --r-ahead: #c98500; --r-extra: #6e6c66; }
+.plan-bar { display: flex; gap: 2px; height: 12px; margin: 8px 0 6px; }
+.plan-bar > div { min-width: 4px; }
+.plan-bar > div:first-child { border-radius: 4px 0 0 4px; }
+.plan-bar > div:last-child { border-radius: 0 4px 4px 0; }
+.plan-bar > div:only-child { border-radius: 4px; }
+.plan-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--ink-2); }
+.plan-legend i, .reason-dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: baseline; }
+.plan-why { margin: 8px 0; padding-left: 18px; color: var(--ink-2); }
+.plan-why li { margin: 2px 0; }
+#qcard .why { margin: -4px 0 10px; }

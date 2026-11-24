@@ -8,7 +8,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { HttpError, readJSON } from './http.js';
 import { PATHS } from './repo.js';
-import { buildSession, parseScope, activeConceptsInScope, formatScope } from '../core/select.js';
+import { buildSession, parseScope, parseMix, activeConceptsInScope, formatScope } from '../core/select.js';
 import { PRIORITIES } from '../core/focus.js';
 import { isoLocal } from '../core/util.js';
 import { attemptFields, resolveGrade, rubricOf } from '../core/grade.js';
@@ -38,7 +38,7 @@ function tools() {
 function shortTopics(snap, plan, scope) {
   const t = Object.keys(plan.shortage);
   if (t.length) return t.sort();
-  return [...new Set(activeConceptsInScope(scope, snap.concepts, snap.questions, snap.focus).map(id => snap.index.byId.get(id)?.topic).filter(Boolean))].sort();
+  return [...new Set(activeConceptsInScope(scope, snap.concepts, snap.questions, snap.focus, snap.state).map(id => snap.index.byId.get(id)?.topic).filter(Boolean))].sort();
 }
 
 function reviewView(snap, r) {
@@ -93,10 +93,13 @@ export function registerApi(router, { store, jobs, automation, hub, usage }) {
     const s = await snap();
     const scope = parseScope(url.searchParams.get('scope'));
     const size = int(url.searchParams.get('size'), 1, 200, s.config.session_size);
-    const plan = buildSession({ scope, size, concepts: s.concepts, questions: s.questions, state: s.state, config: s.config, focus: s.focus });
-    const ids = activeConceptsInScope(scope, s.concepts, s.questions, s.focus);
+    const mix = parseMix(url.searchParams.get('mix'));
+    const plan = buildSession({ scope, size, mix, concepts: s.concepts, questions: s.questions, state: s.state, config: s.config, focus: s.focus });
+    const ids = activeConceptsInScope(scope, s.concepts, s.questions, s.focus, s.state);
     return {
-      scope: formatScope(scope), size, concepts: ids.length,
+      scope: formatScope(scope), size, mix, concepts: ids.length, plan: plan.plan,
+      // What the session would ask, in order: lets the start screen show why.
+      items: plan.items.map(({ question_id, concept_id, reason, topic, detail }) => ({ question_id, concept_id, reason, topic, detail })),
       due: ids.filter(id => s.state.concepts[id]?.due_now).length,
       fresh: ids.filter(id => !s.state.concepts[id]?.attempts).length,
       ready: plan.items.length, short_topics: plan.items.length < size ? shortTopics(s, plan, scope) : [],
@@ -108,9 +111,10 @@ export function registerApi(router, { store, jobs, automation, hub, usage }) {
     const s = await snap();
     const scope = parseScope(body.scope);
     const size = int(body.size, 1, 200, s.config.session_size);
-    const plan = buildSession({ scope, size, concepts: s.concepts, questions: s.questions, state: s.state, config: s.config, focus: s.focus });
+    const mix = parseMix(body.mix);
+    const plan = buildSession({ scope, size, mix, concepts: s.concepts, questions: s.questions, state: s.state, config: s.config, focus: s.focus });
     return {
-      id: randomUUID(), scope: formatScope(scope), size,
+      id: randomUUID(), scope: formatScope(scope), size, mix, plan: plan.plan,
       items: plan.items.map(it => ({ ...it, question: s.qById.get(it.question_id) })),
       short_topics: plan.items.length < size ? shortTopics(s, plan, scope) : [],
     };

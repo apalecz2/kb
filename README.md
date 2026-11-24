@@ -274,25 +274,66 @@ off in **Settings**.
   - *One topic*: includes subtopics.
   - *One concept + related*: the concept and its graph neighbours.
   - *One source*: questions grounded in that source.
+  - *Recently added*: concepts from sources ingested in the last 3, 7, 14 or 30 days.
+- **Mix** (see [How a session is chosen](#how-a-session-is-chosen)):
+  - *Balanced: new and due* (the default).
+  - *New material first*.
+  - *Reviews only*.
 - **Questions**: session size (`session_size`).
-- A preview of concepts in scope, due and new concepts, and questions ready. If the session would
-  be short, there's a button to generate more.
+- **The session plan**, before you start:
+  - A bar showing how many questions are follow-ups, due reviews, new concepts, review-ahead and
+    extras.
+  - A line for each, saying how many were available and what limited the choice ("6 of 37 new
+    concepts, newest material first … 3 of 20 new concepts started today").
+  - **Show the plan**, which lists every concept with the reason it was picked.
+
+  If the session would be short, there's a button to generate more.
+- **Recently added**: each ingest from the last 30 days with how many of its concepts you
+  haven't started, are learning or have mastered. **learn** quizzes that source with *New
+  material first*.
 - **Due by topic**, with quiz links.
 
-Pages accept a scope in the URL, e.g. `quiz.html?scope=topic:networking/dns`,
-`?scope=concept:dns.ttl` or `?scope=source:ddia`. The dashboard and Library link this way.
+Each question shows the same reason above the prompt, e.g. "Why this question: Due yesterday ·
+predicted recall 87%" or "New concept · added 5 days ago from Jarvis Bash and Cron Notes".
+
+Pages accept a scope and mix in the URL, e.g. `quiz.html?scope=topic:networking/dns`,
+`?scope=concept:dns.ttl`, `?scope=source:ddia&mix=new` or `?scope=recent:7`. The dashboard and
+Library link this way.
 
 ### How a session is chosen
 
-1. **Follow-up questions** from long answers you were graded on (see
-   [Long answers](#long-answers-without-the-treadmill)).
-2. Concepts that are **due**, most overdue first.
-3. Concepts you've tested, **lowest recall** first.
-4. **New** concepts.
+Every concept in scope that has a question ready falls into one of four groups:
 
-Each gets a question you haven't seen in `unseen_days`, unless you missed it last time. If the
-session still isn't full, concepts get a second question. In *All topics*, topics are interleaved
-by [priority](#priority-and-archiving), and archived topics and concepts are left out.
+| Group | What it is | Order |
+| --- | --- | --- |
+| **Follow-up** | Has an open follow-up question on a point you missed in a long answer ([Long answers](#long-answers-without-the-treadmill)) | Lowest recall first |
+| **Due** | FSRS predicts your recall has fallen to the target (`fsrs.request_retention`) | Lowest predicted recall first |
+| **New** | You've never answered a question on it | `session.new_order`: newest material first by default |
+| **Review ahead** | Answered before and not due yet | Lowest recall first |
+
+The **mix** decides how they're combined:
+
+- **Balanced** keeps `session.new_share` of the session (40%, so 6 of 15) for new concepts and
+  gives follow-ups and due reviews the rest. Either side fills space the other doesn't use.
+  At most `session.new_per_day` new concepts (20) are started per day in balanced sessions.
+  Every new concept comes back for several reviews over the next weeks, so starting too many at
+  once becomes a review backlog later.
+- **New material first** puts every new concept in scope first, then reviews. The daily limit
+  doesn't apply: you asked for it.
+- **Reviews only** asks follow-ups and due reviews, and no new concepts.
+
+**Review ahead** only fills space nothing else can, and not at all when `session.review_ahead` is
+off. Reviewing a concept before it's due adds little to memory, so it should never push out new
+material. (It used to: any concept you'd seen before came ahead of every new one.)
+
+New concepts are ordered by the day they were ingested. Within a day's material, topics take turns,
+and each topic follows the order of its notes, so a subject is learnt the way it's written up.
+A concept's date comes from the ingest that added it (recorded in `sources.json`).
+
+Each concept gets a question you haven't seen in `unseen_days`, unless you missed it last time.
+If the session still isn't full, concepts already in it get a second question (*extra*).
+[Priority](#priority-and-archiving) orders concepts within each group, and archived topics and
+concepts are left out. In *All topics*, topics take turns.
 
 ### Answering
 
@@ -344,8 +385,8 @@ You practise the gap, not the essay.
 
 **Library → Topics** has a **Priority** for each topic, plus **Archive**:
 
-- **Priority** (high, normal, low) sets a topic's share of an *All topics* session, about
-  3 : 2 : 1. It applies to subtopics unless they set their own.
+- **Priority** (high, normal, low) sets each concept's share of an *All topics* session,
+  about 3 : 2 : 1, within each group (due, new…). It applies to subtopics unless they set their own.
 - **Archive** a topic you know well to stop seeing it. Archived topics are left out of *All
   topics* sessions, due counts and automatic top-ups, and listed under "archived topics".
   Their history is kept, you can still quiz one by choosing it directly, and **Unarchive** brings
@@ -411,12 +452,12 @@ reaches `mastered_stability_days`.
 
 | Panel | Shows |
 | --- | --- |
-| Header | Current and best streak with banked freezes, today's answers against the streak threshold (or the repair target), due today and due now, pending reviews (with **Grade now**) |
+| Header | Current and best streak with banked freezes, today's answers against the streak threshold (or the repair target), due today and due now, new concepts started today against the daily limit and how many aren't started, pending reviews (with **Grade now**) |
 | Activity | Heatmap of answers per day for the last 12 months |
 | Accuracy | Weekly average score per topic (final grades only), with a table view |
-| Topic mastery | Concepts new, learning and mastered per topic, plus average recall |
+| Topic mastery | Per topic: how many concepts you've started, how many are new, learning and mastered, and average recall of the started ones (a topic you've barely started can still show high recall) |
 | Calibration | How often your self-grade matched Claude's, and your accuracy at each confidence level |
-| Weakest concepts | Lowest recall first, each with **Quiz this** |
+| Struggling concepts | Lowest average over your last 3 answers, then most lapses (times you forgot it after learning it), each with **Quiz**. Recall isn't used here: it mostly reflects how long ago you studied something |
 | Concept graph | Concepts grouped by topic and linked by `related`. Colour is recall, size is attempts, grey is untested. Click a concept for its history and to quiz it with its neighbours |
 
 A day counts toward the streak once you've answered `streak_threshold` questions (local time).
@@ -477,6 +518,10 @@ show it. Run `/usage` in Claude Code for that. The status shown is as of the las
 | `session_size` | 15 | Questions per session |
 | `streak_threshold` | 10 | Answers per day for a streak day |
 | `streak.repair_window_days` / `freeze_every` / `max_freezes` | 2 / 7 / 2 | Streak repair and freezes |
+| `session.new_share` | 0.4 | Share of a balanced session kept for new concepts |
+| `session.new_per_day` | 20 | New concepts started per day in balanced sessions (0: no limit) |
+| `session.new_order` | recent | Which new concepts first: `recent`, `oldest` or `random` |
+| `session.review_ahead` | true | Fill leftover space with concepts not due yet |
 | `unseen_days` | 14 | Don't repeat a question within this many days (unless missed) |
 | `mastered_stability_days` | 21 | Stability for "mastered" |
 | `fsrs.request_retention` | 0.9 | Target recall |

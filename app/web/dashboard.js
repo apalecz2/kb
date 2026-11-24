@@ -43,6 +43,8 @@ function render() {
           : s.streak.today_met ? '✓ Streak day done' : `${s.streak.threshold - s.streak.today_count} more to keep the streak`}</div></div>
       <div class="tile"><div class="label">Due today</div><div class="value">${s.totals.due_today}</div>
         <div class="sub">${s.totals.due_now} due now · <a href="quiz.html?scope=all">quiz</a></div></div>
+      <div class="tile"><div class="label">New concepts today</div><div class="value">${s.totals.new_today ?? 0}${kb.config.session?.new_per_day ?? 20 ? ` <span class="muted" style="font-size:1rem;font-weight:400">/ ${kb.config.session?.new_per_day ?? 20}</span>` : ''}</div>
+        <div class="sub" title="Concepts you haven't answered a question on yet (archived ones excluded)">${s.totals.not_started ?? 0} not started · <a href="quiz.html?scope=all&mix=new">learn new</a></div></div>
       <div class="tile"><div class="label">Pending reviews</div><div class="value">${s.totals.pending}</div>
         <div class="sub" id="pending-sub"></div></div>
     </div>
@@ -54,7 +56,7 @@ function render() {
       <section class="card"><h2>Accuracy</h2><p class="desc" id="acc-desc">Weekly average score per topic, final grades only</p>
         <div class="chart-box"><canvas id="acc-chart" aria-label="Weekly accuracy by topic"></canvas></div>
         <details class="table-view"><summary>Show as table</summary><div id="acc-table"></div></details></section>
-      <section class="card"><h2>Topic mastery</h2><p class="desc">Concepts new, learning and mastered (stability ≥ ${kb.config.mastered_stability_days ?? 21} days), and average recall</p>
+      <section class="card"><h2>Topic mastery</h2><p class="desc">How much of each topic you've started, and how much is learning or mastered (stability ≥ ${kb.config.mastered_stability_days ?? 21} days). Recall is the average predicted recall of started concepts only, so read it with Started.</p>
         <div id="mastery"></div></section>
     </div>
 
@@ -63,7 +65,7 @@ function render() {
         <div id="agreement"></div>
         <p class="desc" style="margin:16px 0 6px">Average score at each confidence level</p>
         <div class="chart-box" style="height:170px"><canvas id="conf-chart" aria-label="Accuracy by confidence"></canvas></div></section>
-      <section class="card"><h2>Weakest concepts</h2><p class="desc">Lowest current recall first, then least stable</p>
+      <section class="card"><h2>Struggling concepts</h2><p class="desc">Lowest average over your last 3 answers, then most forgotten. Unlike recall, this doesn't just mean you studied it a while ago.</p>
         <div id="weakest"></div></section>
     </div>
 
@@ -233,8 +235,9 @@ function mastery() {
   qs('#mastery').innerHTML = `
     <div style="margin-bottom:8px"><span class="key"><i style="background:${col.new};border:1px solid var(--axis)"></i>new</span>
       <span class="key"><i style="background:${col.learning}"></i>learning</span><span class="key"><i style="background:${col.mastered}"></i>mastered</span></div>
-    <div class="table-scroll"><table class="plain fit"><thead><tr><th>Topic</th><th style="width:42%">New · learning · mastered</th><th class="num">Recall</th></tr></thead><tbody>
+    <div class="table-scroll"><table class="plain fit"><thead><tr><th>Topic</th><th class="num" title="Concepts you've answered at least one question on">Started</th><th style="width:38%">New · learning · mastered</th><th class="num" title="Average predicted recall of started concepts">Recall</th></tr></thead><tbody>
     ${rows.map(([t, s]) => `<tr class="${s.archived ? 'muted' : ''}"><td><a href="quiz.html?scope=${encodeURIComponent('topic:' + t)}">${h(t)}</a>${s.archived ? ' <span class="chip">archived</span>' : s.priority !== 'normal' ? ` <span class="chip">${h(s.priority)}</span>` : ''}</td>
+      <td class="num nowrap">${s.started ?? s.concepts - s.new}<span class="muted"> / ${s.concepts}</span></td>
       <td><div class="stackbar" title="${s.new} new, ${s.learning} learning, ${s.mastered} mastered">${['new', 'learning', 'mastered'].filter(k => s[k]).map(k =>
         `<div style="flex:${s[k]};background:${col[k]}"></div>`).join('')}</div>
         <div class="small muted" style="margin-top:2px;font-variant-numeric:tabular-nums">${s.new} · ${s.learning} · ${s.mastered}</div></td>
@@ -274,15 +277,16 @@ function calibration() {
 // ------------------------------------------------------------ weakest
 
 function weakest() {
+  // Ranked by how you've actually done, not by recall: recall mostly reflects time since the last
+  // review, so it would list whatever you studied longest ago.
   const list = kb.concepts.map(c => ({ c, s: kb.state.concepts[c.id] }))
-    .filter(x => x.s.attempts > 0)
-    // Right after a session every recall is near 100%, so break ties by the weaker memory (lower stability).
-    .sort((a, b) => (a.s.recall - b.s.recall) || (a.s.stability - b.s.stability)).slice(0, 10);
-  qs('#weakest').innerHTML = list.length ? `<div class="table-scroll"><table class="plain fit"><thead><tr><th>Concept</th><th class="num">Recall</th><th>Due</th><th></th></tr></thead><tbody>
-    ${list.map(({ c, s }) => `<tr><td><a href="${noteHref(c.note)}">${h(c.title)}</a><div class="small muted">${h(c.topic)} · ${s.attempts} tr${s.attempts === 1 ? 'y' : 'ies'}</div></td>
-      <td class="num">${pct(s.recall)}</td><td class="small nowrap">${dueLabel(s)}</td>
+    .filter(x => x.s.attempts > 0 && !x.s.archived && (x.s.recent_score < 1 || x.s.lapses > 0))
+    .sort((a, b) => (a.s.recent_score - b.s.recent_score) || (b.s.lapses - a.s.lapses) || ((b.s.difficulty ?? 0) - (a.s.difficulty ?? 0))).slice(0, 10);
+  qs('#weakest').innerHTML = list.length ? `<div class="table-scroll"><table class="plain fit"><thead><tr><th>Concept</th><th class="num" title="Average score over your last 3 answers">Recent</th><th class="num" title="Times you forgot it after having learnt it">Lapses</th><th>Due</th><th></th></tr></thead><tbody>
+    ${list.map(({ c, s }) => `<tr><td><a href="${noteHref(c.note)}">${h(c.title)}</a><div class="small muted">${h(c.topic)} · ${s.attempts} tr${s.attempts === 1 ? 'y' : 'ies'} · recall ${pct(s.recall)}</div></td>
+      <td class="num">${pct(s.recent_score)}</td><td class="num">${s.lapses}</td><td class="small nowrap">${dueLabel(s)}</td>
       <td class="num"><a class="btn small compact" href="quiz.html?scope=${encodeURIComponent('concept:' + c.id)}">Quiz</a></td></tr>`).join('')}
-  </tbody></table></div>` : '<p class="muted small">Nothing tested yet.</p>';
+  </tbody></table></div>` : '<p class="muted small">Nothing to work on: every concept you\'ve answered recently was right.</p>';
 }
 
 function dueLabel(s) {
