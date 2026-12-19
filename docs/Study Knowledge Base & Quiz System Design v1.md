@@ -1,6 +1,6 @@
 # Study Knowledge Base & Quiz System: Design v1
 
-Nov 7, 2026 · @Aiden
+Nov 7, 2026
 
 ## Overview
 

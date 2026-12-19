@@ -295,7 +295,7 @@ off in **Settings**.
 - **Due by topic**, with quiz links.
 
 Each question shows the same reason above the prompt, e.g. "Why this question: Due yesterday ·
-predicted recall 87%" or "New concept · added 5 days ago from Jarvis Bash and Cron Notes".
+predicted recall 87%" or "New concept · added 5 days ago from Bash and Cron Notes".
 
 Pages accept a scope and mix in the URL, e.g. `quiz.html?scope=topic:networking/dns`,
 `?scope=concept:dns.ttl`, `?scope=source:ddia&mix=new` or `?scope=recent:7`. The dashboard and
