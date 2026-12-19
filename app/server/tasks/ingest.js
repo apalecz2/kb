@@ -42,8 +42,12 @@ function sourceOf(files, id) {
   return s;
 }
 
+/** The files Claude works from: not the original PDF (up to 300 MB) when its text was extracted. */
+const readable = s => s.files.filter(f => f === s.text || !f.endsWith('/original.pdf'));
+
 function sourceFields(s) {
-  const files = s.files.length > 40 ? [...s.files.slice(0, 40), `… and ${s.files.length - 40} more under sources/${s.id}/ (see ${s.text})`] : s.files;
+  const all = readable(s);
+  const files = all.length > 40 ? [...all.slice(0, 40), `… and ${all.length - 40} more under sources/${s.id}/ (see ${s.text})`] : all;
   return {
     '{{SOURCE_ID}}': s.id, '{{TITLE}}': s.title, '{{KIND}}': s.kind, '{{TRUST}}': s.trust,
     '{{ORIGIN}}': s.origin ?? 'not recorded', '{{VERSION}}': s.version ?? `retrieved ${s.retrieved ?? s.added}`,
@@ -91,7 +95,7 @@ export async function plan(ctx, { store, claude }) {
     '{{TOPICS}}': topics.length ? topics.map(t => `\`${t}\``).join(', ') : '(none yet)',
   });
   ctx.progress(`Planning ${s.title}`);
-  const out = await claude({ prompt, schema: PLAN_OUT, cwd: store.repo.root, ...readOnly(s.id), model: files.config.ingest?.model ?? null, signal: ctx.signal, onProgress: p => ctx.log(p.text) });
+  const out = await claude({ prompt, schema: PLAN_OUT, cwd: store.repo.root, ...readOnly(s.id), files: [...readable(s), ...files.notes.keys()], model: files.config.ingest?.model ?? null, signal: ctx.signal, onProgress: p => ctx.log(p.text) });
   ctx.cost(out.cost_usd, out.tokens);
   const parts = (out.payload.parts ?? []).filter(p => p.label?.trim() && p.focus?.trim()).slice(0, 200)
     .map((p, i) => ({ id: `p${String(i + 1).padStart(2, '0')}`, label: p.label.trim().slice(0, 120), focus: p.focus.trim() }));
@@ -168,7 +172,7 @@ export async function ingest(ctx, { store, claude }) {
   let output = null, merged = null, prompt = base, model = null;
   for (const tryNo of [1, 2]) {
     ctx.progress(tryNo === 1 ? `Reading ${multi ? `${sources.length} sources` : s.title}${focus ? ` (${part?.label ?? 'focus'})` : ''}` : 'Fixing problems in the draft');
-    const out = await claude({ prompt, schema: INGEST_OUT, cwd: store.repo.root, ...readOnly(...ids), model: files.config.ingest?.model ?? null, signal: ctx.signal, onProgress: x => ctx.log(x.text) });
+    const out = await claude({ prompt, schema: INGEST_OUT, cwd: store.repo.root, ...readOnly(...ids), files: [...sources.flatMap(readable), ...files.notes.keys()], model: files.config.ingest?.model ?? null, signal: ctx.signal, onProgress: x => ctx.log(x.text) });
     ctx.cost(out.cost_usd, out.tokens);
     model = out.model;
     output = out.payload;

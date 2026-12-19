@@ -80,3 +80,11 @@ export function idSlug(text, max = 48) {
   return String(text ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
     .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, max).replace(/-+$/, '');
 }
+
+/** Claude's structured reply, or the JSON in its text when the structured field is missing. */
+export function parseReply(structured, text) {
+  if (structured != null) return structured;
+  const t = String(text ?? '').trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
+  try { return JSON.parse(t); }
+  catch { throw new Error(`Could not parse Claude's reply as JSON: ${t.slice(0, 500)}`); }
+}

@@ -1,0 +1,34 @@
+# Study KB on a home server, reached over Tailscale. Setup steps: README.md, "Home server".
+name: kb
+
+services:
+  kb:
+    build: ..
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:8765:8765"         # `tailscale serve` is the way in; the app's token login stays on
+    environment:
+      CLAUDE_RUNNER_URL: http://claude-runner:8000
+      CLAUDE_RUNNER_KEY_FILE: /run/secrets/claude_runner_key
+      TZ: ${TZ:?set TZ in deploy/.env, e.g. America/Toronto (streak days use local time)}
+    secrets:
+      - claude_runner_key
+    volumes:
+      - ${KB_DATA:-./data}:/data      # all study data: back this up
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    pids_limit: 256
+    networks: [claude-kb]
+
+secrets:
+  claude_runner_key:
+    file: ./secrets/claude_runner_key
+
+networks:
+  claude-kb:
+    external: true                    # shared with claude-runner only, not with the other apps

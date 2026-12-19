@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { Repo } from './server/repo.js';
 import { Store } from './server/store.js';
 import { validateKB } from './core/validate.js';
-import { runClaude } from './server/claude.js';
+import { runClaude, claudeReady } from './server/claude.js';
 import { review } from './server/tasks/review.js';
 import { generate } from './server/tasks/generate.js';
 
@@ -89,7 +89,7 @@ async function main() {
       const lan = lanAddress();
       console.log(`Access token required. Sign in on another device with:\n  http://${host === '0.0.0.0' && lan ? lan : host}:${port}/login?token=${token}`);
     }
-    if (!(await import('./server/claude.js')).claudeExecutable()) console.log('warning: `claude` is not on PATH, so grading, generating and ingesting will fail until it is.');
+    if (!claudeReady()) console.log('warning: `claude` is not on PATH, so grading, generating and ingesting will fail until it is.');
     console.log('Ctrl+C to stop.');
     if (args.open) {
       const opener = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';

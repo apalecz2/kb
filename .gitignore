@@ -9,11 +9,13 @@
 /log/
 /drafts/
 /derived/
+/deploy/data/
 
 # Secrets
 .kb-token
 .env
 .env.*
+/deploy/secrets/
 
 # Leftovers from interrupted atomic writes (app/server/repo.js)
 *.tmp-*

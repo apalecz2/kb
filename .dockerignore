@@ -1,0 +1,7 @@
+# An allowlist, so study data and secrets can never end up in the image.
+*
+!app
+!CLAUDE.md
+!package.json
+app/test
+**/.DS_Store

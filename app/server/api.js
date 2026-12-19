@@ -18,7 +18,7 @@ import { automationConfig, AUTOMATION_DEFAULTS } from './automation.js';
 import { approveDraft, setDraftStatus, listDrafts, publicDraft, draftPath, draftSourceIds } from './drafts.js';
 import { KINDS } from './sources/acquire.js';
 import { topicErrors } from '../core/topics.js';
-import { claudeExecutable } from './claude.js';
+import { claudeReady } from './claude.js';
 
 const UPLOAD_LIMIT = 300 * 1024 * 1024;
 const FLAG_REASONS = ['wrong', 'ambiguous', 'badly-written', 'other'];
@@ -31,7 +31,7 @@ let toolCache = null;
 function tools() {
   if (toolCache) return toolCache;
   const has = cmd => { try { execFileSync(process.platform === 'win32' ? 'where' : 'which', [cmd], { stdio: 'ignore' }); return true; } catch { return false; } };
-  return (toolCache = { claude: !!claudeExecutable(), pdftotext: has('pdftotext'), 'yt-dlp': has('yt-dlp'), git: has('git'), man: has('man') });
+  return (toolCache = { claude: claudeReady(), pdftotext: has('pdftotext'), 'yt-dlp': has('yt-dlp'), git: has('git'), man: has('man') });
 }
 
 /** Short topics to suggest generating for, from a session plan. */

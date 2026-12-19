@@ -21,6 +21,7 @@ state, so you can read, back up or version the folder like any other.
 - [Dashboard](#dashboard)
 - [Activity and settings](#activity-and-settings)
 - [Using it from your phone](#using-it-from-your-phone)
+- [Home server](#home-server)
 - [Command line](#command-line)
 - [Working in a Claude Code session](#working-in-a-claude-code-session)
 - [How it fits together](#how-it-fits-together)
@@ -32,7 +33,7 @@ state, so you can read, back up or version the folder like any other.
 - **Node.js 18.17 or later.** There are no npm dependencies to install.
 - **Claude Code**, installed and logged in (`claude` on your PATH; run `claude` once to log in).
   All Claude work goes through `claude -p`, so it uses your Claude Code login and plan. No API
-  key is needed.
+  key is needed. On a server, [claude-runner](#home-server) can run Claude instead.
 - Any modern browser.
 - Optional, for some source types:
   - `pdftotext` (poppler, `brew install poppler`): faster, cheaper PDF ingests. Without it,
@@ -560,6 +561,59 @@ Pages work at phone width. To reach them from another device:
 The server also refuses write requests from other websites (Origin check), and every file path
 it accepts is confined to this folder.
 
+## Home server
+
+The app runs in one container that holds your data and has no Claude login. Claude runs in
+[claude-runner](https://github.com/apalecz2/claude-runner), which gets the rules, the prompt and only the
+files a task needs, in a temporary folder it deletes afterwards. It never has access to your data folder.
+
+```
+you ─Tailscale─▶ kb (owns /data) ──prompt + files──▶ claude-runner ──▶ claude -p
+```
+
+Setup, with this repository and an up-to-date claude-runner on the server:
+
+```sh
+# 1. The network that only kb and claude-runner share. Create it before (re)starting claude-runner.
+docker network create claude-kb
+
+# 2. In claude-runner: rebuild, then create a key for kb
+docker compose up -d --build
+python3 scripts/add_client.py kb --profiles kb-grade,kb-read
+
+# 3. In kb/deploy: the key, the time zone and your data
+mkdir -p secrets data
+printf '%s' '<key from step 2>' > secrets/claude_runner_key
+echo 'TZ=America/Toronto' > .env
+#    Stop the app on your computer first, then copy from there:
+#    rsync -a config.json concepts.json sources.json focus.json notes sources questions log drafts <server>:<kb>/deploy/data/
+sudo chown -R 1000 data secrets/claude_runner_key && sudo chmod 400 secrets/claude_runner_key
+
+# 4. Start it, and put it on your tailnet with HTTPS
+docker compose up -d --build
+tailscale serve --bg --https=8443 http://127.0.0.1:8765
+```
+
+Open `https://<server>.<tailnet>.ts.net:8443` and sign in with the token in `data/.kb-token`.
+
+- **One live copy.** The server's data is now the real one. Archive the old folder and stop using it; two
+  copies would drift apart.
+- **Back up `deploy/data` every night**, to another disk or machine. Git does not cover it. Copying it while
+  the app runs is safe: files are replaced whole or appended to.
+- **Update**: `git pull && docker compose up -d --build`.
+- **Check the data**: `docker compose exec kb node app/cli.js validate --root /data`.
+- **Models**: where a model setting is `null`, the runner profile's model is used (`kb-read` in its
+  `profiles.yaml` for planning, ingesting and generating).
+- Jobs show as running without the "Reading file…" lines, and `man` page sources aren't available. Files sent
+  for one task may total 50 MB, which only a large scanned PDF should reach.
+
+| Variable | Meaning |
+| --- | --- |
+| `CLAUDE_RUNNER_URL` | Send Claude work to this claude-runner instead of a local `claude` (needs Node 20.3+) |
+| `CLAUDE_RUNNER_KEY` or `CLAUDE_RUNNER_KEY_FILE` | This app's key for it, or a file holding the key |
+| `KB_DATA` | Compose only: the data folder, `deploy/data` by default |
+| `TZ` | Time zone for streak days and schedules |
+
 ## Command line
 
 ```sh
@@ -652,6 +706,7 @@ DNS/TLS knowledge base in `app/test/sample-kb/`, so they are unaffected.
 | "The `claude` CLI is not on PATH" | Install Claude Code, run `claude` once to log in, restart the server |
 | A job failed | Activity shows the error and log. Claude errors (timeouts, network) are safe to retry; nothing was written |
 | "Claude limit reached" in the top bar | Your plan's usage limit is used up. Queued work continues automatically at the reset time shown; nothing needs doing |
+| "Lost contact with claude-runner" | Check that its container is up (`docker compose ps`, `/healthz`) and on the `claude-kb` network, then run the job again |
 | Port in use | Another server is running, or use `--port` |
 | "N problems in the knowledge base" banner | Activity → Validation lists them. Invalid questions and events are skipped until fixed |
 | A draft has problems | Ask Claude to revise it (you can describe the fix), or discard it |

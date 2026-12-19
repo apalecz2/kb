@@ -1,6 +1,9 @@
-// Runs `claude -p` with structured JSON output. The only place that starts Claude.
+// Runs `claude -p` with structured JSON output. The only place that starts Claude: a local `claude`,
+// or claude-runner (runner-client.js) when CLAUDE_RUNNER_URL is set.
 // Set KB_CLAUDE to use another executable (the tests point it at a fake).
 import { spawn, execFileSync } from 'node:child_process';
+import { parseReply } from '../core/util.js';
+import { runRemote } from './runner-client.js';
 
 const DEFAULT_TIMEOUT_MS = 20 * 60 * 1000;
 
@@ -15,6 +18,9 @@ export function claudeExecutable() {
   return resolved;
 }
 
+/** Whether Claude tasks can run: a claude-runner is configured, or the CLI is installed. */
+export const claudeReady = () => !!process.env.CLAUDE_RUNNER_URL || !!claudeExecutable();
+
 /**
  * @param {object} o
  * @param {string} o.prompt
@@ -22,6 +28,7 @@ export function claudeExecutable() {
  * @param {string} o.cwd
  * @param {string[]} [o.tools]     tools Claude may use, e.g. ['Read', 'Glob', 'Grep']; none by default
  * @param {string[]} [o.allowed]   permission rules, e.g. ['Read(./notes/**)']
+ * @param {string[]} [o.files]     files the task may read, relative to cwd; claude-runner gets only these
  * @param {string|null} [o.model]
  * @param {AbortSignal} [o.signal]
  * @param {(e: {kind: string, text: string}) => void} [o.onProgress]  tool calls as they happen
@@ -29,7 +36,11 @@ export function claudeExecutable() {
  * @returns {Promise<{ payload: any, model: string, cost_usd: number|null, tokens: number, duration_ms: number|null }>}
  *   Rejects with err.rateLimited = true and err.resetsAt (ms) when a usage limit stopped the call.
  */
-export function runClaude({ prompt, schema, cwd, tools = [], allowed = [], model = null, signal, onProgress = () => {}, onRateLimit = () => {}, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+export function runClaude(opts) {
+  return process.env.CLAUDE_RUNNER_URL ? runRemote(opts) : runLocal(opts);
+}
+
+function runLocal({ prompt, schema, cwd, tools = [], allowed = [], model = null, signal, onProgress = () => {}, onRateLimit = () => {}, timeoutMs = DEFAULT_TIMEOUT_MS }) {
   const exe = claudeExecutable();
   if (!exe) return Promise.reject(new Error('The `claude` CLI is not on PATH. Install Claude Code and log in (run `claude` once), then restart the server.'));
   const args = ['-p', '--output-format', 'stream-json', '--verbose', '--json-schema', JSON.stringify(schema),
@@ -96,12 +107,9 @@ export function runClaude({ prompt, schema, cwd, tools = [], allowed = [], model
       if (result.is_error || result.subtype !== 'success') {
         return finish(new Error(`claude -p failed (${result.subtype}): ${text.slice(0, 1500)}`));
       }
-      let payload = result.structured_output ?? structured;
-      if (payload == null) {
-        const text = String(result.result ?? '').trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
-        try { payload = JSON.parse(text); }
-        catch { return finish(new Error(`Could not parse Claude's reply as JSON: ${text.slice(0, 500)}`)); }
-      }
+      let payload;
+      try { payload = parseReply(result.structured_output ?? structured, result.result); }
+      catch (e) { return finish(e); }
       const fromUsage = Object.keys(result.modelUsage ?? {})[0];
       const u = result.usage ?? {};
       const tokens = (u.input_tokens ?? 0) + (u.output_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);

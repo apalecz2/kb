@@ -134,7 +134,7 @@ export async function generate(ctx, { store, claude }, { dryRun = false } = {}) 
   ctx.progress(`Writing ${n} question${n === 1 ? '' : 's'} for ${topic}`);
   const out = await claude({
     prompt, schema: GEN_OUT, cwd: store.repo.abs(PATHS.notes), tools: ['Read', 'Glob', 'Grep'],
-    allowed: ['Read(./**)', 'Glob(./**)', 'Grep(./**)'], model: snap.config.generate?.model ?? null, signal: ctx.signal,
+    allowed: ['Read(./**)', 'Glob(./**)', 'Grep(./**)'], files: [...snap.notes.keys()].map(p => p.replace(/^notes\//, '')), model: snap.config.generate?.model ?? null, signal: ctx.signal,
     onProgress: p => ctx.log(p.text),
   });
   ctx.cost(out.cost_usd, out.tokens);
