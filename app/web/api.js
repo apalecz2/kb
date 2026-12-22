@@ -1,6 +1,7 @@
 // Client for the server's JSON API, plus the live event stream. The pages' only way to the data.
 
 async function request(method, path, body, headers = {}) {
+  if (method !== 'GET') kbCache = null;
   const opts = { method, headers: { ...headers } };
   if (body instanceof Blob || body instanceof ArrayBuffer) opts.body = body;
   else if (body !== undefined) { opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }
@@ -9,6 +10,7 @@ async function request(method, path, body, headers = {}) {
   catch { throw new Error('Cannot reach the server. Is `npm start` still running?'); }
   if (res.status === 401) { location.href = '/login'; throw new Error('Sign in first'); }
   const data = res.headers.get('content-type')?.includes('json') ? await res.json() : await res.text();
+  if (method !== 'GET') kbCache = null; // and again: a page may have loaded it while this ran
   if (!res.ok) throw Object.assign(new Error(data?.error ?? `HTTP ${res.status}`), { status: res.status, details: data?.details });
   return data;
 }
@@ -22,9 +24,27 @@ export function upload(file) {
   return request('POST', '/api/uploads', file, { 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name) });
 }
 
+// The overview every page starts from, kept so switching pages doesn't wait for it. Dropped when the
+// server reports a change, when this tab changes something, and after a minute (due dates move on).
+const KB_TTL_MS = 60_000;
+let kbCache = null; // { at, promise }
+function loadKb() {
+  if (kbCache && Date.now() - kbCache.at < KB_TTL_MS) return kbCache.promise;
+  const entry = { at: Date.now(), promise: get('/api/kb') };
+  entry.promise.catch(() => { if (kbCache === entry) kbCache = null; });
+  return (kbCache = entry).promise;
+}
+let warm = null;
+/** Something changed: forget the overview and fetch the new one shortly, before a page asks. */
+function kbChanged() {
+  kbCache = null;
+  clearTimeout(warm);
+  warm = setTimeout(() => { loadKb().catch(() => {}); }, 400);
+}
+
 const q = params => new URLSearchParams(Object.entries(params).filter(([, v]) => v != null)).toString();
 export const api = {
-  kb: () => get('/api/kb'),
+  kb: loadKb,
   preview: (scope, size, mix) => get(`/api/session/preview?${q({ scope, size, mix })}`),
   startSession: (scope, size, mix) => post('/api/sessions', { scope, size, mix }),
   endSession: id => post(`/api/sessions/${encodeURIComponent(id)}/end`),
@@ -71,10 +91,10 @@ let source = null;
 function connect() {
   if (source) return;
   source = new EventSource('/api/events');
-  source.addEventListener('job', e => { const j = JSON.parse(e.data); listeners.job.forEach(f => f(j)); });
-  source.addEventListener('kb', e => { const d = JSON.parse(e.data); listeners.kb.forEach(f => f(d)); });
-  source.addEventListener('usage', e => { const d = JSON.parse(e.data); listeners.usage.forEach(f => f(d)); });
-  source.addEventListener('open', () => listeners.open.forEach(f => f()));
+  source.addEventListener('job', e => { kbCache = null; const j = JSON.parse(e.data); listeners.job.forEach(f => f(j)); });
+  source.addEventListener('kb', e => { kbChanged(); const d = JSON.parse(e.data); listeners.kb.forEach(f => f(d)); });
+  source.addEventListener('usage', e => { kbCache = null; const d = JSON.parse(e.data); listeners.usage.forEach(f => f(d)); });
+  source.addEventListener('open', () => { kbCache = null; listeners.open.forEach(f => f()); });
 }
 
 // Close the stream when leaving the page. A page kept in the back/forward cache would otherwise

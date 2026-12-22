@@ -1,17 +1,24 @@
 // Page chrome shared by every page: top bar, live job indicator, toasts, small helpers.
 import { api, on } from './api.js';
+import { dayOf, daysBetween } from '/core/util.js';
 
-const NAV = [['quiz.html', 'Quiz'], ['dashboard.html', 'Dashboard'], ['library.html', 'Library'], ['activity.html', 'Activity'], ['settings.html', 'Settings']];
+const NAV = [['quiz.html', 'Study'], ['dashboard.html', 'Progress'], ['library.html', 'Library']];
+const MORE = [['activity.html', 'Activity'], ['settings.html', 'Settings']];
+const link = ([href, label]) => `<a href="${href}">${label}</a>`;
 const active = new Map(); // job id -> summary
 
-export function topbar(current) {
+export function topbar() {
   const el = document.createElement('header');
   el.className = 'topbar';
   el.innerHTML = `<a class="brand" href="quiz.html">Study KB</a>
-    <nav>${NAV.map(([href, label]) => `<a href="${href}"${href === current ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>
+    <nav aria-label="Main">${NAV.map(link).join('')}</nav>
     <span class="spacer"></span>
     <a class="jobs-pill limit-pill hidden" id="limit-pill" href="activity.html#usage"></a>
-    <a class="jobs-pill hidden" id="jobs-pill" href="activity.html" title="Background work"></a>`;
+    <a class="jobs-pill hidden" id="jobs-pill" href="activity.html" title="Background work"></a>
+    <details class="gear"><summary aria-label="Activity and settings" title="Activity and settings">⚙</summary><nav aria-label="More">${MORE.map(link).join('')}</nav></details>`;
+  const gear = el.querySelector('.gear');
+  document.addEventListener('click', e => { if (gear.open && (!gear.contains(e.target) || e.target.closest('a'))) gear.open = false; });
+  gear.addEventListener('keydown', e => { if (e.key === 'Escape') { gear.open = false; gear.firstElementChild.focus(); } });
   document.body.prepend(el);
   const toasts = document.createElement('div');
   toasts.id = 'toasts';
@@ -34,6 +41,11 @@ export function topbar(current) {
     try { const { jobs } = await api.jobs(); active.clear(); for (const j of jobs) if (j.kind !== 'tutor' && (j.status === 'queued' || j.status === 'running')) active.set(j.id, j); renderPill(); }
     catch { /* offline; the stream retries */ }
   });
+}
+
+/** Mark the page being shown in the top bar. */
+export function setCurrent(page) {
+  document.querySelectorAll('.topbar nav a').forEach(a => (a.getAttribute('href') === page ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
 }
 
 /** Top-bar notice when Claude usage is near or over a limit. */
@@ -85,13 +97,6 @@ export function toast(html, kind = '') {
 
 /** Jobs currently queued or running, as last reported by the server. */
 export const activeJobs = () => [...active.values()];
-
-/** Run the page; show any error in place of the page. */
-export async function boot(fn) {
-  const app = document.getElementById('app');
-  try { await fn(app); }
-  catch (e) { console.error(e); showFatal(e); }
-}
 
 export function showFatal(e) {
   document.getElementById('app').innerHTML = `<div class="banner bad"><b>Something went wrong.</b> ${escapeHtml(e.message)}</div>`;
@@ -159,4 +164,11 @@ export function action(button, fn) {
     catch (err) { toast(`✗ ${escapeHtml(err.message)}${err.details ? `<ul class="small">${err.details.slice(0, 8).map(d => `<li>${escapeHtml(d)}</li>`).join('')}</ul>` : ''}`, 'bad'); }
     finally { if (button.isConnected) button.disabled = false; }
   });
+}
+
+/** "today", "yesterday", "3 days ago", or for future days "tomorrow", "in 4 days". */
+export function relativeDay(ts, today) {
+  if (!ts) return 'some time ago';
+  const d = daysBetween(today, dayOf(ts));
+  return d === 0 ? 'today' : d === -1 ? 'yesterday' : d === 1 ? 'tomorrow' : d < 0 ? `${-d} days ago` : `in ${d} days`;
 }

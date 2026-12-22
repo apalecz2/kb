@@ -387,6 +387,21 @@ describe('server', () => {
     assert.equal((await GET(`/api/drafts/${draftId}`)).data.draft.status, 'pending');
   });
 
+  test('every page address serves the shell; unchanged files answer 304', async () => {
+    for (const p of ['quiz', 'dashboard', 'library', 'activity', 'settings', 'note']) {
+      const r = await fetch(`${base}/${p}.html?x=1`);
+      assert.equal(r.status, 200);
+      assert.match(await r.text(), /shell\.js/);
+    }
+    const js = await fetch(`${base}/shell.js`);
+    await js.text();
+    const again = await fetch(`${base}/shell.js`, { headers: { 'If-None-Match': js.headers.get('etag') } });
+    assert.equal(again.status, 304);
+    const kb = await fetch(`${base}/api/kb`);
+    assert.equal(kb.headers.get('content-encoding'), 'gzip');
+    assert.ok((await kb.json()).concepts.length);
+  });
+
   test('without a token, only localhost Host names are served (DNS rebinding)', async () => {
     const status = host => new Promise((resolve, reject) => {
       http.get(`${base}/api/kb`, { headers: { Host: host } }, res => { res.resume(); resolve(res.statusCode); }).on('error', reject);

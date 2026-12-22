@@ -1,12 +1,17 @@
-import { topbar, boot, issuesBanner, escapeHtml as h, pct, noteHref, action, toast, activeJobs, dayName, streakRepairBanner } from './common.js';
-import { api, on, onKbChange } from './api.js';
-import { addDays, isoWeek, daysBetween, dayCount } from '/core/util.js';
+import { issuesBanner, escapeHtml as h, pct, noteHref, action, toast, activeJobs, dayName, streakRepairBanner, relativeDay, plural } from './common.js';
+import { api } from './api.js';
+import { addDays, isoWeek, daysBetween, dayCount, dayOf } from '/core/util.js';
 import { conceptIndex } from '/core/schema.js';
 import { forceGraph } from './graphview.js';
 
-topbar('dashboard.html');
-const tip = document.getElementById('tooltip');
+const tip = Object.assign(document.createElement('div'), { id: 'tooltip', className: 'hidden' });
 let kb, app;
+
+/** Chart.js is only needed here, so it loads on the first visit. */
+let chartLib = null;
+const loadCharts = () => (chartLib ??= new Promise((resolve, reject) => {
+  document.head.append(Object.assign(document.createElement('script'), { src: 'vendor/chart.umd.min.js', onload: resolve, onerror: () => { chartLib = null; reject(new Error('Could not load the charts')); } }));
+}));
 
 async function load() {
   kb = await api.kb();
@@ -14,14 +19,24 @@ async function load() {
   kb.state = { concepts: kb.concept_state };
 }
 
-boot(async el => {
+export async function mount(el, { on, onKbChange, signal }) {
   app = el;
-  await load();
+  await Promise.all([load(), loadCharts()]);
+  if (signal.aborted) return;
+  document.body.append(tip);
   render();
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render, { signal });
   onKbChange(async () => { await load(); render(); });
   on('job', j => { if (j.kind === 'review') pendingTile(); });
-});
+  return () => {
+    charts.splice(0).forEach(c => c.destroy());
+    gv?.destroy();
+    gv = null;
+    hideTip();
+    tip.remove();
+    document.body.style.overflow = '';
+  };
+}
 
 const css = name => getComputedStyle(app).getPropertyValue(name).trim();
 const qs = s => app.querySelector(s);
@@ -48,6 +63,9 @@ function render() {
       <div class="tile"><div class="label">Pending reviews</div><div class="value">${s.totals.pending}</div>
         <div class="sub" id="pending-sub"></div></div>
     </div>
+
+    <section class="card"><h2>Topics</h2>${dueTable()}</section>
+    ${recentCard()}
 
     <section class="card"><h2>Activity</h2><p class="desc">Answers and fixed misses per day, last 12 months</p>
       <div class="heatmap" id="heatmap"></div></section>
@@ -93,6 +111,41 @@ function render() {
   calibration();
   weakest();
   graph();
+}
+
+/** New material by ingest over the last 30 days, with how much of it you've started. */
+const sourceTitle = id => kb.sources.find(s => s.id === id)?.title ?? id;
+
+function recentCard() {
+  const groups = new Map();
+  for (const c of kb.concepts) {
+    const s = kb.concept_state[c.id];
+    if (!s?.added || s.archived || daysBetween(kb.stats.today, dayOf(s.added)) < -30) continue;
+    // One row per ingest: the same sources in any order (each source keeps its own copy of the record).
+    const from = [...(s.added_from ?? [])].sort();
+    const key = from.join('+');
+    const g = groups.get(key) ?? groups.set(key, { source: s.added_from?.[0] ?? '', added: s.added, from, n: 0, new: 0, learning: 0, mastered: 0 }).get(key);
+    g.n++; g[s.mastery]++;
+    if (s.added > g.added) g.added = s.added;
+  }
+  const rows = [...groups.values()].sort((a, b) => b.added.localeCompare(a.added));
+  if (!rows.length) return '';
+  return `<section class="card"><h2>Recently added</h2>
+    <p class="desc small muted">Concepts from sources ingested in the last 30 days, and how many you've started.</p>
+    <div class="table-scroll"><table class="plain fit"><thead><tr><th>Source</th><th>Added</th><th class="num">Not started</th><th class="num">Learning</th><th class="num">Mastered</th><th></th></tr></thead><tbody>
+    ${rows.map(g => `<tr><td>${h(g.from.map(sourceTitle).join(' + ') || 'Hand-written')}</td><td class="nowrap small">${h(relativeDay(g.added, kb.stats.today))}</td>
+      <td class="num">${g.new ? `<b>${g.new}</b>` : 0}</td><td class="num">${g.learning}</td><td class="num">${g.mastered}</td>
+      <td class="num">${g.new && g.source ? `<a href="quiz.html?scope=${encodeURIComponent('source:' + g.source)}&mix=new">learn</a>` : ''}</td></tr>`).join('')}
+    </tbody></table></div></section>`;
+}
+
+function dueTable() {
+  const rows = Object.entries(kb.stats.topics).filter(([, s]) => !s.archived).sort(([a], [b]) => a.localeCompare(b));
+  if (!rows.length) return '<p class="muted">Nothing to quiz yet.</p>';
+  return `<table class="plain"><thead><tr><th>Topic</th><th class="num">Due now</th><th class="num">Due today</th><th class="num">New</th><th class="num">Ready</th><th></th></tr></thead><tbody>
+    ${rows.map(([t, s]) => `<tr><td>${h(t)}${s.priority !== 'normal' ? ` <span class="chip">${h(s.priority)}</span>` : ''}</td><td class="num">${s.due_now}</td><td class="num">${s.due_today}</td><td class="num">${s.new}</td>
+      <td class="num">${kb.supply[t]?.ready ?? 0}</td><td class="num"><a href="quiz.html?scope=${encodeURIComponent('topic:' + t)}">quiz</a></td></tr>`).join('')}
+  </tbody></table>`;
 }
 
 function pendingTile() {

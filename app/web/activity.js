@@ -1,11 +1,10 @@
 // Activity: background jobs (live), their logs, and knowledge base validation.
-import { topbar, boot, escapeHtml as h, timeAgo, action, toast, clock } from './common.js';
-import { api, on } from './api.js';
+import { escapeHtml as h, timeAgo, action, toast, clock } from './common.js';
+import { api } from './api.js';
 
-topbar('activity.html');
 const KIND = { review: 'Grade', generate: 'Generate', ingest: 'Ingest', plan: 'Plan', acquire: 'Add source' };
 const CHIP = { queued: '', running: 'pending', done: 'good', failed: 'bad', cancelled: '' };
-let app, selected = new URLSearchParams(location.search).get('job');
+let app, selected = null;
 
 const dur = j => {
   if (!j.started) return '';
@@ -91,8 +90,9 @@ async function renderValidation() {
     ${warnings.length ? `<details><summary class="small muted" style="cursor:pointer">Warnings</summary><ul class="small">${warnings.map(e => `<li>${h(e)}</li>`).join('')}</ul></details>` : ''}`;
 }
 
-boot(async el => {
+export async function mount(el, { on }) {
   app = el;
+  selected = new URLSearchParams(location.search).get('job');
   app.innerHTML = `<div class="split">
       <section class="card"><div class="row"><h1 style="margin:0">Activity</h1><span class="spacer"></span><button class="small" id="grade">Grade pending answers</button>
         <button class="small" id="regrade" title="Grade your written answers from the last 7 days again under the current, fairer rules">Re-grade last 7 days</button></div>
@@ -107,10 +107,10 @@ boot(async el => {
   action(app.querySelector('#regrade'), async () => {
     if (!confirm('Re-grade every written answer from the last 7 days under the current grading rules? This is one Claude call per 40 answers. The new grades replace the old ones.')) return;
     await api.regrade(7);
-    toast('Re-grading. New grades show in "Reviewed since last time" and update your schedule.');
+    toast('Re-grading. New grades update your schedule.');
   });
   await Promise.all([renderJobs(), renderValidation(), renderUsage()]);
   let t = null;
   on('job', j => { clearTimeout(t); t = setTimeout(() => { renderJobs(); if (['done', 'failed'].includes(j.status)) renderUsage(); }, 250); });
   on('usage', () => renderUsage());
-});
+}

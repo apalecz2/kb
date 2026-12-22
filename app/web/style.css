@@ -193,3 +193,10 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); tex
 .fold { border-top: 1px solid var(--line); padding: 8px 0; }
 .fold:first-of-type { border-top: 0; }
 .fold > summary .chip { margin-left: 6px; }
+
+.gear { position: relative; }
+.gear > summary { list-style: none; cursor: pointer; padding: 2px 8px; border-radius: 6px; font-size: 1.15rem; color: var(--ink-2); }
+.gear > summary::-webkit-details-marker { display: none; }
+.gear > summary:focus-visible { outline: 2px solid var(--accent); }
+.gear nav { position: absolute; right: 0; top: calc(100% + 6px); display: grid; min-width: 140px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 8px; padding: 6px; box-shadow: 0 6px 20px rgba(0,0,0,.14); }
+main:focus { outline: none; }

@@ -1,10 +1,10 @@
 // Library: add sources, plan and ingest them, review drafts, and top up topics with questions.
-import { topbar, boot, issuesBanner, escapeHtml as h, plural, noteHref, timeAgo, action, toast, activeJobs } from './common.js';
-import { api, upload, on, onKbChange } from './api.js';
+import { issuesBanner, escapeHtml as h, plural, noteHref, timeAgo, action, toast, activeJobs } from './common.js';
+import { navigate } from './shell.js';
+import { api, upload } from './api.js';
 import { renderMarkdown } from '/core/markdown.js';
 import { topicErrors } from '/core/topics.js';
 
-topbar('library.html');
 const AUTO = 'Empty: Claude chooses, reusing your existing topics';
 /** The topic typed into a field: '' means Claude chooses. Throws on a malformed one. */
 function topicFrom(input) {
@@ -18,17 +18,14 @@ const TRUST_HELP = { primary: 'the authority on its subject: official docs, the 
 let app, kb, route;
 const picked = new Set(); // sources ticked for a combined ingest; survives re-renders
 
-boot(async el => {
+export async function mount(el, { on, onKbChange }) {
   app = el;
   await renderRoute();
   let t = null;
   const refresh = () => { clearTimeout(t); t = setTimeout(() => renderRoute({ soft: true }), 300); };
   onKbChange(refresh);
   on('job', j => { if (!['queued', 'running'].includes(j.status) || route.view === 'source') refresh(); });
-  addEventListener('popstate', () => renderRoute());
-});
-
-function go(href) { history.pushState(null, '', href); renderRoute(); scrollTo(0, 0); }
+}
 
 async function renderRoute({ soft = false } = {}) {
   const p = new URLSearchParams(location.search);
@@ -40,11 +37,6 @@ async function renderRoute({ soft = false } = {}) {
   if (route.view === 'source') return renderSource(route.id);
   return renderHome(soft);
 }
-
-document.addEventListener('click', e => {
-  const a = e.target.closest('a[data-nav]');
-  if (a && !e.metaKey && !e.ctrlKey) { e.preventDefault(); go(a.getAttribute('href')); }
-});
 
 const topicList = () => `<datalist id="topics">${kb.topics.map(t => `<option value="${h(t)}">`).join('')}</datalist>`;
 const busy = pred => activeJobs().some(pred) || kb.jobs.some(pred);
@@ -63,7 +55,7 @@ async function renderHome(soft) {
     ${pending.length ? `<section class="card"><h2>Drafts to review</h2>
       <p class="muted small">Claude's proposed notes and concepts. Nothing is added to the knowledge base until you approve.</p>
       <table class="plain"><tbody>${pending.map(d => `<tr>
-        <td><a href="?draft=${encodeURIComponent(d.id)}" data-nav>${h(titlesOf(sources, d.source_ids))}</a><div class="small muted">${h(d.topics?.length ? d.topics.join(', ') : d.topic ?? '')}${d.topic_mode === 'auto' ? ' (chosen by Claude)' : ''}${d.focus ? ` · ${h(trunc(d.focus, 80))}` : ''}</div></td>
+        <td><a href="?draft=${encodeURIComponent(d.id)}">${h(titlesOf(sources, d.source_ids))}</a><div class="small muted">${h(d.topics?.length ? d.topics.join(', ') : d.topic ?? '')}${d.topic_mode === 'auto' ? ' (chosen by Claude)' : ''}${d.focus ? ` · ${h(trunc(d.focus, 80))}` : ''}</div></td>
         <td class="small">${plural(d.new_concepts, 'new concept')}, ${plural(d.notes, 'note')}</td>
         <td class="small">${d.errors ? `<span class="chip bad">${plural(d.errors, 'problem')}</span>` : '<span class="chip good">valid</span>'}</td>
         <td class="small muted num">${timeAgo(d.created)}</td></tr>`).join('')}</tbody></table></section>` : ''}
@@ -87,7 +79,7 @@ function sourcesTable(sources) {
   if (!sources.length) return '<p class="muted">No sources yet. Add one above: a book PDF, documentation, a Wikipedia article, a video transcript or your own notes.</p>';
   for (const id of picked) if (!sources.some(s => s.id === id)) picked.delete(id);
   return `<table class="plain"><thead><tr><th><span class="visually-hidden">Select</span></th><th>Source</th><th>Kind</th><th>Trust</th><th class="num">Concepts</th><th class="num">Ingested</th><th class="num">Added</th></tr></thead><tbody>
-    ${sources.slice().reverse().map(s => `<tr><td><input type="checkbox" class="pick" value="${h(s.id)}" ${picked.has(s.id) ? 'checked' : ''} aria-label="Select ${h(s.title)}"></td><td><a href="?source=${encodeURIComponent(s.id)}" data-nav>${h(s.title)}</a><div class="small muted"><code>${h(s.id)}</code>${s.plan ? ` · ${plural(s.plan.parts.length, 'part')}` : ''}</div></td>
+    ${sources.slice().reverse().map(s => `<tr><td><input type="checkbox" class="pick" value="${h(s.id)}" ${picked.has(s.id) ? 'checked' : ''} aria-label="Select ${h(s.title)}"></td><td><a href="?source=${encodeURIComponent(s.id)}">${h(s.title)}</a><div class="small muted"><code>${h(s.id)}</code>${s.plan ? ` · ${plural(s.plan.parts.length, 'part')}` : ''}</div></td>
       <td class="small">${h(KIND_LABEL[s.kind] ?? s.kind)}</td><td class="small">${h(s.trust)}</td>
       <td class="num">${s.concept_count}</td><td class="num">${s.ingests?.length ? `${s.ingests.length}×` : '–'}</td><td class="num small muted">${h(s.added)}</td></tr>`).join('')}
   </tbody></table>`;
@@ -270,7 +262,7 @@ function renderAddForm(slot, tools) {
 async function renderSource(id) {
   let data;
   try { data = await api.source(id); }
-  catch (e) { app.innerHTML = `<p><a href="library.html" data-nav>← Library</a></p><div class="banner bad">${h(e.message)}</div>`; return; }
+  catch (e) { app.innerHTML = `<p><a href="library.html">← Library</a></p><div class="banner bad">${h(e.message)}</div>`; return; }
   const { source: s, concepts, question_count, drafts } = data;
   const ingestedParts = new Set((s.ingests ?? []).map(i => i.part).filter(Boolean));
   const planning = busy(j => j.kind === 'plan' && j.params.source_id === id);
@@ -279,7 +271,7 @@ async function renderSource(id) {
   const topic = s.plan?.topic ?? s.topic ?? '';
   const pendingDrafts = drafts.filter(d => d.status === 'pending');
   app.innerHTML = `
-    <p><a href="library.html" data-nav>← Library</a></p>
+    <p><a href="library.html">← Library</a></p>
     <section class="card">
       <div class="row"><h1 style="margin:0">${h(s.title)}</h1><span class="chip">${h(KIND_LABEL[s.kind] ?? s.kind)}</span><span class="chip" title="${h(TRUST_HELP[s.trust])}">${h(s.trust)}</span></div>
       <table class="plain small" style="margin-top:10px"><tbody>
@@ -297,7 +289,7 @@ async function renderSource(id) {
       </div>
       <div id="text-box"></div>
     </section>
-    ${pendingDrafts.length ? `<section class="card"><h2>Drafts to review</h2><ul>${pendingDrafts.map(d => `<li><a href="?draft=${encodeURIComponent(d.id)}" data-nav>${h(d.focus ? trunc(d.focus, 90) : 'Whole source')}</a> <span class="small muted">${plural(d.new_concepts, 'new concept')} · ${timeAgo(d.created)}</span></li>`).join('')}</ul></section>` : ''}
+    ${pendingDrafts.length ? `<section class="card"><h2>Drafts to review</h2><ul>${pendingDrafts.map(d => `<li><a href="?draft=${encodeURIComponent(d.id)}">${h(d.focus ? trunc(d.focus, 90) : 'Whole source')}</a> <span class="small muted">${plural(d.new_concepts, 'new concept')} · ${timeAgo(d.created)}</span></li>`).join('')}</ul></section>` : ''}
     <section class="card">
       <h2>Ingest</h2>
       <p class="muted small">Claude reads the source and drafts notes and concepts for you to review. Big sources go best in parts: one chapter or doc section per run. Anything already in this topic's notes is not written again.</p>
@@ -321,7 +313,7 @@ async function renderSource(id) {
     </section>
     ${s.ingests?.length ? `<section class="card"><h2>History</h2><table class="plain small"><tbody>${s.ingests.slice().reverse().map(i => `<tr><td>${h(i.ts.slice(0, 10))}</td>
       <td>${h(i.part ? s.plan?.parts.find(p => p.id === i.part)?.label ?? i.part : i.focus ? trunc(i.focus, 80) : 'Whole source')}</td>
-      <td>${plural(i.concepts.length, 'concept')}${i.with?.length ? `<div class="muted">with ${i.with.map(w => `<a href="?source=${encodeURIComponent(w)}" data-nav>${h(kb.sources.find(x => x.id === w)?.title ?? w)}</a>`).join(', ')}</div>` : ''}</td><td>${(i.notes ?? []).map(n => `<a href="${noteHref(n)}">${h(n.replace(/^notes\//, ''))}</a>`).join(', ')}</td></tr>`).join('')}</tbody></table></section>` : ''}
+      <td>${plural(i.concepts.length, 'concept')}${i.with?.length ? `<div class="muted">with ${i.with.map(w => `<a href="?source=${encodeURIComponent(w)}">${h(kb.sources.find(x => x.id === w)?.title ?? w)}</a>`).join(', ')}</div>` : ''}</td><td>${(i.notes ?? []).map(n => `<a href="${noteHref(n)}">${h(n.replace(/^notes\//, ''))}</a>`).join(', ')}</td></tr>`).join('')}</tbody></table></section>` : ''}
     ${concepts.length ? `<section class="card"><h2>Concepts from this source</h2><ul class="small">${concepts.map(c => `<li><a href="${noteHref(c.note)}">${h(c.title)}</a> <span class="muted">${h(c.topic)}</span></li>`).join('')}</ul>
       <div class="row">${[...new Set(concepts.map(c => c.topic))].map(t => `<button class="small" data-gen-src="${h(t)}">Generate questions for ${h(t)} from this source</button>`).join('')}</div></section>` : ''}`;
 
@@ -349,7 +341,7 @@ async function renderSource(id) {
   if (rm) action(rm, async () => {
     if (!confirm(`Remove "${s.title}" and its saved files?`)) return;
     await api.removeSource(id);
-    go('library.html');
+    navigate('library.html');
   });
   action(app.querySelector('#show-text'), async () => {
     const box = app.querySelector('#text-box');
@@ -374,7 +366,7 @@ async function renderSource(id) {
 async function renderDraft(id) {
   let d;
   try { ({ draft: d } = await api.draft(id)); }
-  catch (e) { app.innerHTML = `<p><a href="library.html" data-nav>← Library</a></p><div class="banner bad">${h(e.message)}</div>`; return; }
+  catch (e) { app.innerHTML = `<p><a href="library.html">← Library</a></p><div class="banner bad">${h(e.message)}</div>`; return; }
   const source = kb.sources.find(s => s.id === d.source_id);
   const ids = d.source_ids ?? [d.source_id];
   const srcTitle = sid => kb.sources.find(x => x.id === sid)?.title ?? sid;
@@ -386,12 +378,12 @@ async function renderDraft(id) {
   const topicOf = cid => d.concepts.find(c => c.id === cid)?.topic ?? kb.concepts.find(c => c.id === cid)?.topic;
   const rel = c => (c.added_related ?? c.related).map(r => `<span class="chip" title="${h(r)}${topicOf(r) !== c.topic ? ` (${h(topicOf(r) ?? '?')})` : ''}">${topicOf(r) !== c.topic ? '↔ ' : ''}${h(title(r))}</span>`).join(' ');
   app.innerHTML = `
-    <p><a href="${source ? `?source=${encodeURIComponent(source.id)}` : 'library.html'}" data-nav>← ${h(source?.title ?? 'Library')}</a></p>
+    <p><a href="${source ? `?source=${encodeURIComponent(source.id)}` : 'library.html'}">← ${h(source?.title ?? 'Library')}</a></p>
     <section class="card">
       <div class="row"><h1 style="margin:0">Draft: ${h(multi ? `${ids.length} sources` : source?.title ?? d.source_id)}</h1><span class="chip ${open ? 'pending' : d.status === 'approved' ? 'good' : ''}">${h(d.status)}</span></div>
       <p class="small muted" style="margin-top:6px">${d.topic_mode === 'auto' ? 'Topics chosen by Claude' : 'Topic'}: ${(d.topics?.length ? d.topics : [{ topic: d.topic, status: 'existing' }]).map(t =>
         `<b>${h(t.topic)}</b>${t.status === 'new' ? ' <span class="chip pending">new topic</span>' : ''}`).join(', ')} · ${h(d.focus ?? 'whole source')} · ${timeAgo(d.created)}${d.model ? ` · ${h(d.model)}` : ''}${d.revision_of ? ' · revised draft' : ''}</p>
-      ${multi ? `<p class="small">Sources: ${ids.map(sid => `<a href="?source=${encodeURIComponent(sid)}" data-nav>${h(srcTitle(sid))}</a>`).join(' · ')}</p>` : ''}
+      ${multi ? `<p class="small">Sources: ${ids.map(sid => `<a href="?source=${encodeURIComponent(sid)}">${h(srcTitle(sid))}</a>`).join(' · ')}</p>` : ''}
       <p>${h(d.summary)}</p>
       ${d.remaining ? `<p class="small"><b>Not covered yet:</b> ${h(d.remaining)}</p>` : ''}
       ${d.errors.length ? `<div class="banner bad small"><b>${plural(d.errors.length, 'problem')} to fix before this can be approved.</b> Ask Claude to revise, mentioning anything else you want changed.<ul>${d.errors.map(e => `<li>${h(e)}</li>`).join('')}</ul></div>` : ''}
@@ -421,12 +413,12 @@ async function renderDraft(id) {
     const n = Number(app.querySelector('#gen-n').value) || 0;
     const res = await api.approve(id, { exclude, generate: n });
     toast(`✓ Added ${plural(res.new_concepts.length, 'concept')}${res.jobs.length ? `; writing ${n} questions` : ''}.`, 'good');
-    go(`library.html?source=${encodeURIComponent(d.source_id)}`);
+    navigate(`library.html?source=${encodeURIComponent(d.source_id)}`);
   });
   action(app.querySelector('#discard'), async () => {
     if (!confirm('Discard this draft?')) return;
     await api.discard(id);
-    go(`library.html?source=${encodeURIComponent(d.source_id)}`);
+    navigate(`library.html?source=${encodeURIComponent(d.source_id)}`);
   });
   action(app.querySelector('#revise'), async () => {
     await api.revise(id, app.querySelector('#feedback').value.trim());

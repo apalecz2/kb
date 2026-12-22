@@ -287,11 +287,6 @@ off in **Settings**.
 - After a week or more away you get a "Welcome back" and one normal session, not a backlog count.
 
   If the session would be short, there's a button to generate more.
-- **Recently added**: each ingest from the last 30 days with how many of its concepts you
-  haven't started, are learning or have mastered. **learn** quizzes that source with *New
-  material first*.
-- **Due by topic**, with quiz links.
-
 Each question shows the same reason above the prompt, e.g. "Why this question: Due yesterday ·
 predicted recall 87%" or "New concept · added 5 days ago from Bash and Cron Notes".
 
@@ -699,7 +694,8 @@ kb/
     core/              pure logic shared by server and browser: grading, FSRS scheduling,
                        log replay, session building, validation, markdown
     server/            HTTP API, jobs, automation, Claude runner, source fetchers, tasks
-    web/               pages (quiz, dashboard, library, activity, settings, note)
+    web/               one page: shell.js swaps between quiz, dashboard, library, activity,
+                       settings and note modules without a reload
     schemas/           JSON Schemas for every file format
     prompts/           prompt templates for each Claude task
     test/              fixtures, server tests, a fake claude CLI

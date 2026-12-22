@@ -4,6 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import path from 'node:path';
+import { gzipSync, createGzip } from 'node:zlib';
 import { timingSafeEqual } from 'node:crypto';
 import { APP_DIR } from './store.js';
 
@@ -13,6 +14,10 @@ const MIME = {
   '.png': 'image/png', '.ico': 'image/x-icon', '.md': 'text/markdown; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
 };
 const STATIC = [['/core/', path.join(APP_DIR, 'core')], ['/', path.join(APP_DIR, 'web')]];
+// One shell serves every page of the app (web/shell.js picks the page from the address).
+const PAGES = new Set(['quiz', 'dashboard', 'library', 'activity', 'settings', 'note'].map(p => `/${p}.html`));
+const GZIP_FROM = 1024; // bytes; smaller bodies don't gain
+const wantsGzip = req => /\bgzip\b/.test(req.headers['accept-encoding'] ?? '');
 const JSON_LIMIT = 12 * 1024 * 1024;
 
 export class HttpError extends Error {
@@ -83,6 +88,7 @@ ${error ? `<p class="banner bad">${error}</p>` : ''}
 
 async function serveStatic(req, res, pathname) {
   if (pathname === '/') { res.writeHead(302, { Location: '/quiz.html' }); return res.end(); }
+  if (PAGES.has(pathname)) pathname = '/index.html';
   for (const [prefix, dir] of STATIC) {
     if (!pathname.startsWith(prefix)) continue;
     const rel = decodeURIComponent(pathname.slice(prefix.length));
@@ -91,9 +97,16 @@ async function serveStatic(req, res, pathname) {
     if (!file.startsWith(dir + path.sep)) continue;
     const st = await fs.stat(file).catch(() => null);
     if (!st?.isFile()) continue;
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] ?? 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+    // no-cache: the browser keeps its copy but asks each time, and gets a 304 unless the file changed.
+    const type = MIME[path.extname(file)] ?? 'application/octet-stream';
+    const etag = `W/"${st.size}-${Math.round(st.mtimeMs)}"`;
+    const headers = { 'Cache-Control': 'no-cache', ETag: etag, Vary: 'Accept-Encoding', 'X-Content-Type-Options': 'nosniff' };
+    if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
+    const zip = st.size >= GZIP_FROM && /text|javascript|json|svg/.test(type) && wantsGzip(req);
+    res.writeHead(200, { ...headers, 'Content-Type': type, ...(zip ? { 'Content-Encoding': 'gzip' } : { 'Content-Length': st.size }) });
     if (req.method === 'HEAD') return res.end();
-    return createReadStream(file).pipe(res);
+    const body = createReadStream(file);
+    return (zip ? body.pipe(createGzip()) : body).pipe(res);
   }
   send(res, 404, 'Not found');
 }
@@ -144,7 +157,11 @@ export function createHttpServer(router, { token }) {
         if (m === 'method') return send(res, 405, { error: 'Method not allowed' });
         if (!m) return send(res, 404, { error: `No such endpoint: ${req.method} ${url.pathname}` });
         const out = await m.handler(req, res, m.params, url);
-        if (out !== undefined && !res.headersSent) send(res, 200, out);
+        if (out !== undefined && !res.headersSent) {
+          const json = Buffer.from(JSON.stringify(out));
+          const zip = json.length >= GZIP_FROM && wantsGzip(req);
+          send(res, 200, zip ? gzipSync(json) : json, zip ? { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } : {});
+        }
         return;
       }
       if (!['GET', 'HEAD'].includes(req.method)) return send(res, 405, 'Method not allowed');

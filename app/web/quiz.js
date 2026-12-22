@@ -1,12 +1,10 @@
-import { topbar, boot, issuesBanner, escapeHtml as h, pct, plural, localGet, localSet, action, toast, activeJobs, streakRepairBanner } from './common.js';
-import { api, on, onKbChange } from './api.js';
+import { issuesBanner, escapeHtml as h, pct, plural, localGet, localSet, action, toast, activeJobs, streakRepairBanner, relativeDay } from './common.js';
+import { api } from './api.js';
 import { parseScope, formatScope, parseMix, MAX_FIXES } from '/core/select.js';
-import { dayOf, daysBetween } from '/core/util.js';
 import { showFix, showRecall } from './fix.js';
 import { clozeMatches, rubricOf, MISS, FULL } from '/core/grade.js';
 import { renderMarkdown } from '/core/markdown.js';
 
-topbar('quiz.html');
 const LAST_SEEN = 'kb.lastSeenReview';
 const TYPE_LABEL = { mc: 'multiple choice', cloze: 'fill in', short: 'short answer', long: 'explain' };
 // Why a question is in the session (core/select.js buildSession). Colours follow the chart palette order.
@@ -31,9 +29,14 @@ const conceptTitle = id => kb.concepts.find(c => c.id === id)?.title ?? id;
 const promptOf = q => (q.type === 'cloze' ? q.text : q.prompt);
 const truncate = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
-boot(async el => {
+export async function mount(el, { on, onKbChange }) {
   app = el;
-  await start();
+  // Back from another page mid-session: carry on, unless the address asks for a different quiz.
+  if (session && !session.done && (!location.search || location.search === session.search)) {
+    if (session.current?.saved) session.i++; // answered already; an unfinished fix is offered at the end
+    kb = await api.kb();
+    next();
+  } else { session = null; await start(); }
   // Refresh the start screen when grading or generating finishes elsewhere.
   onKbChange(() => { if (!session) start({ keepScope: true }); else if (session.done) refreshSummary(); });
   let t = null;
@@ -42,7 +45,7 @@ boot(async el => {
     // A failed review writes nothing, so refresh on job changes too, not only on file changes.
     if (session.done && j.kind === 'review' && !['queued', 'running'].includes(j.status)) { clearTimeout(t); t = setTimeout(refreshSummary, 400); }
   });
-});
+}
 
 // ---------------------------------------------------------------- start screen
 
@@ -102,11 +105,7 @@ function renderStart(scope, reviews, mix = 'balanced') {
       <div id="preview" style="margin:14px 0"></div>
       <div id="shortage"></div>
       <div class="row"><button class="primary" id="go">Start</button><span class="muted small" id="status"></span></div>
-    </section>
-    ${recentCard()}
-    ${kb.stats.streak.days_away >= AWAY_DAYS ? '' : `<section class="card">
-      <h2>Due by topic</h2>
-      ${dueTable()}</section>`}`;
+    </section>`;
 
   const kind = app.querySelector('#scope-kind'), size = app.querySelector('#size'), mixSel = app.querySelector('#mix');
   mixSel.value = parseMix(mix);
@@ -144,13 +143,7 @@ function renderStart(scope, reviews, mix = 'balanced') {
 
 // ---------------------------------------------------------------- session plan
 
-const today = () => kb.stats.today;
-/** "today", "yesterday", "3 days ago", or for future days "tomorrow", "in 4 days". */
-function relDay(ts) {
-  if (!ts) return 'some time ago';
-  const d = daysBetween(today(), dayOf(ts));
-  return d === 0 ? 'today' : d === -1 ? 'yesterday' : d === 1 ? 'tomorrow' : d < 0 ? `${-d} days ago` : `in ${d} days`;
-}
+const relDay = ts => relativeDay(ts, kb.stats.today);
 const sourceTitle = id => kb.sources.find(s => s.id === id)?.title ?? id;
 
 /** One line on why a concept is in the session. */
@@ -213,30 +206,6 @@ function renderPlan(p) {
     </tbody></table></div>` : ''}</details>`;
 }
 
-/** New material by ingest over the last 30 days, with how much of it you've started. */
-function recentCard() {
-  const groups = new Map();
-  for (const c of kb.concepts) {
-    const s = kb.concept_state[c.id];
-    if (!s?.added || s.archived || daysBetween(today(), dayOf(s.added)) < -30) continue;
-    // One row per ingest: the same sources in any order (each source keeps its own copy of the record).
-    const from = [...(s.added_from ?? [])].sort();
-    const key = from.join('+');
-    const g = groups.get(key) ?? groups.set(key, { source: s.added_from?.[0] ?? '', added: s.added, from, n: 0, new: 0, learning: 0, mastered: 0 }).get(key);
-    g.n++; g[s.mastery]++;
-    if (s.added > g.added) g.added = s.added;
-  }
-  const rows = [...groups.values()].sort((a, b) => b.added.localeCompare(a.added));
-  if (!rows.length) return '';
-  return `<section class="card"><h2>Recently added</h2>
-    <p class="desc small muted">Concepts from sources ingested in the last 30 days, and how many you've started.</p>
-    <div class="table-scroll"><table class="plain fit"><thead><tr><th>Source</th><th>Added</th><th class="num">Not started</th><th class="num">Learning</th><th class="num">Mastered</th><th></th></tr></thead><tbody>
-    ${rows.map(g => `<tr><td>${h(g.from.map(sourceTitle).join(' + ') || 'Hand-written')}</td><td class="nowrap small">${h(relDay(g.added))}</td>
-      <td class="num">${g.new ? `<b>${g.new}</b>` : 0}</td><td class="num">${g.learning}</td><td class="num">${g.mastered}</td>
-      <td class="num">${g.new && g.source ? `<a href="?scope=${encodeURIComponent('source:' + g.source)}&mix=new">learn</a>` : ''}</td></tr>`).join('')}
-    </tbody></table></div></section>`;
-}
-
 function updateStatus() {
   const el = app.querySelector('#status');
   if (!el) return;
@@ -265,15 +234,6 @@ function renderShortage(topics, missing) {
 
 function markReviewsSeen(newest) {
   if (newest && newest > (localGet(LAST_SEEN, '') ?? '')) localSet(LAST_SEEN, newest);
-}
-
-function dueTable() {
-  const rows = Object.entries(kb.stats.topics).filter(([, s]) => !s.archived).sort(([a], [b]) => a.localeCompare(b));
-  if (!rows.length) return '<p class="muted">Nothing to quiz yet.</p>';
-  return `<table class="plain"><thead><tr><th>Topic</th><th class="num">Due now</th><th class="num">Due today</th><th class="num">New</th><th class="num">Ready</th><th></th></tr></thead><tbody>
-    ${rows.map(([t, s]) => `<tr><td>${h(t)}${s.priority !== 'normal' ? ` <span class="chip">${h(s.priority)}</span>` : ''}</td><td class="num">${s.due_now}</td><td class="num">${s.due_today}</td><td class="num">${s.new}</td>
-      <td class="num">${kb.supply[t]?.ready ?? 0}</td><td class="num"><a href="?scope=${encodeURIComponent('topic:' + t)}">quiz</a></td></tr>`).join('')}
-  </tbody></table>`;
 }
 
 /** Grades that arrived after the learner left: one line, opened on request. Misses come back as fixes. */
@@ -331,7 +291,7 @@ document.addEventListener('click', e => {
 async function beginSession(scope, size, mix) {
   const s = await api.startSession(formatScope(scope), size, mix);
   // recalls: fixed points to bring back once, after a few more questions. putOff: not offered again today.
-  session = { ...s, i: 0, results: [], done: false, startFixes: [...s.fixes], recalls: [], putOff: new Set(), endFixes: 0 };
+  session = { ...s, i: 0, results: [], done: false, search: location.search, startFixes: [...s.fixes], recalls: [], putOff: new Set(), endFixes: 0 };
   next();
 }
 
@@ -451,7 +411,7 @@ function renderQuestion() {
 }
 
 document.addEventListener('keydown', e => {
-  if (!session?.current || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+  if (!app.isConnected || !session?.current || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
   const st = session.current;
   if (!st.confidence && st.q.type === 'mc') {
     const i = 'abcdef'.indexOf(e.key.toLowerCase());
