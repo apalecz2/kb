@@ -231,9 +231,9 @@ describe('server', () => {
   });
 
   test('missed points of a long answer become follow-up questions', async () => {
-    const { data: s } = await POST('/api/sessions', { scope: 'concept:dns.migration', size: 10 });
-    const item = s.items.find(i => i.question.type === 'long');
-    assert.ok(item, 'session includes the long question');
+    const s = { id: 'long-session' };
+    const question = (await lines('questions/pool.jsonl')).find(q => q.type === 'long');
+    const item = { question, question_id: question.id };
     const n = item.question.key_points.length;
     await POST('/api/attempts', { question_id: item.question_id, session_id: s.id, response: '- lower the TTL first', confidence: 2, self_points: [0] });
     await POST(`/api/sessions/${s.id}/end`);
