@@ -1,4 +1,4 @@
-import { issuesBanner, escapeHtml as h, pct, plural, localGet, localSet, action, toast, activeJobs, streakRepairBanner, relativeDay } from './common.js';
+import { icon, withCode, pageHead, topicName, issuesBanner, escapeHtml as h, pct, plural, localGet, localSet, action, toast, activeJobs, streakRepairBanner, relativeDay } from './common.js';
 import { api } from './api.js';
 import { parseScope, formatScope, parseMix, MAX_FIXES, TYPES } from '/core/select.js';
 import { attachInput, showAttachments } from './attach.js';
@@ -10,11 +10,11 @@ const LAST_SEEN = 'kb.lastSeenReview';
 const TYPE_LABEL = { mc: 'multiple choice', cloze: 'fill in', short: 'short answer', long: 'explain' };
 // Why a question is in the session (core/select.js buildSession). Colours follow the chart palette order.
 const REASONS = {
-  due: { label: 'Due review', chip: 'due', color: 'var(--r-due)' },
-  new: { label: 'New', chip: 'new', color: 'var(--r-new)' },
-  followup: { label: 'Follow-up', chip: 'follow-up', color: 'var(--r-followup)' },
-  ahead: { label: 'Review ahead', chip: 'ahead', color: 'var(--r-ahead)' },
-  extra: { label: 'Extra', chip: 'extra', color: 'var(--r-extra)' },
+  due: { label: 'Due review', color: 'var(--r-due)' },
+  new: { label: 'New', color: 'var(--r-new)' },
+  followup: { label: 'Follow-up', color: 'var(--r-followup)' },
+  ahead: { label: 'Review ahead', color: 'var(--r-ahead)' },
+  extra: { label: 'Extra', color: 'var(--r-extra)' },
 };
 const AWAY_DAYS = 7;
 const RECENT_DAYS = [3, 7, 14, 30];
@@ -52,11 +52,11 @@ let quiz = null, newestReview = null;
 let attachments = null, waitingFor = null; // the ask form's attachments; the one sent from here, until its quiz is ready
 
 const daily = () => ({ title: 'Daily review', scope: 'all', size: kb.config.session_size, mix: 'balanced', filters: {} });
-const topicQuiz = t => ({ ...daily(), title: t, scope: `topic:${t}` });
+const topicQuiz = t => ({ ...daily(), title: topicName(t), scope: `topic:${t}` });
 
 function scopeTitle(scope) {
   const { kind, value } = parseScope(scope);
-  return { all: 'Daily review', topic: value, concept: conceptTitle(value), source: sourceTitle(value), recent: `Added in the last ${value} days` }[kind];
+  return { all: 'Daily review', topic: topicName(value), concept: conceptTitle(value), source: sourceTitle(value), recent: `Added in the last ${value} days` }[kind];
 }
 
 async function start({ keep = false } = {}) {
@@ -88,22 +88,21 @@ function renderStart(reviews) {
     ${streakRepairBanner(kb.stats.streak)}
     ${reviews.length ? reviewedPanel(reviews) : ''}
     <form id="ask">
-      <h1>${away ? 'Welcome back' : 'What do you want to study?'}</h1>
-      ${away ? `<p>${plural(kb.config.session_size, 'question')} today; the rest will wait. It starts easy.</p>` : ''}
+      ${pageHead(away ? 'Welcome back' : 'What do you want to study?', away ? `${plural(kb.config.session_size, 'question')} today; the rest will wait. It starts easy.` : '')}
       <label class="visually-hidden" for="ask-text">What do you want to study?</label>
       <div class="ask-box"><textarea id="ask-text" rows="2" maxlength="2000" placeholder="Git interview prep, or attach something you just read"></textarea>
         <div id="attached" class="row hidden"></div>
         <input type="file" id="ask-file" multiple hidden accept=".pdf,.md,.markdown,.mdx,.txt,.text,.rst,.adoc,.html,.htm,.vtt,.srt">
-        <div class="row"><button type="button" class="ghost" id="ask-attach" title="PDF, Markdown, text, web page or transcript. You can also drop files here or paste a link.">＋ Attach</button><span class="small muted" id="ask-status" role="status"></span><span class="spacer"></span><button type="submit" id="ask-go">Plan a quiz</button></div></div>
+        <div class="row"><button type="button" class="ghost small" id="ask-attach" title="PDF, Markdown, text, web page or transcript. You can also drop files here or paste a link.">${icon('clip')}Attach</button><span class="small muted" id="ask-status" role="status"></span><span class="spacer"></span><button type="submit" class="small" id="ask-go">Plan a quiz</button></div></div>
       <div class="row shortcuts">
-        <button type="button" data-pick="daily">Daily review</button>
-        ${gaps ? `<button type="button" data-pick="fix">Fix ${plural(gaps, 'gap')}</button>` : ''}
-        <button type="button" data-pick="new">New material</button>
-        ${recentTopics().map(t => `<button type="button" data-topic="${h(t)}">${h(t.split('/').at(-1).replace(/-/g, ' '))}</button>`).join('')}
+        <button type="button" class="pill" data-pick="daily">Daily review</button>
+        ${gaps ? `<button type="button" class="pill" data-pick="fix">Fix ${plural(gaps, 'gap')}</button>` : ''}
+        <button type="button" class="pill" data-pick="new">New material</button>
+        ${recentTopics().map(t => `<button type="button" class="pill" data-topic="${h(t)}">${h(topicName(t))}</button>`).join('')}
       </div>
     </form>
     <div id="attachments"></div>
-    ${kb.concepts.length ? '<section class="card" id="quiz"></section>' : '<div class="banner warn">Nothing to study yet. <a href="library.html">Add a source in the Library</a> to build notes and questions.</div>'}`;
+    ${kb.concepts.length ? '<section class="card" id="quiz"></section>' : '<section class="card"><h2>Nothing to study yet</h2><p class="flush mt">Attach a file or paste a link above, or <a href="library.html">add a source in the Library</a>. Claude turns it into notes and questions.</p></section>'}`;
 
   const text = app.querySelector('#ask-text');
   text.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); app.querySelector('#ask').requestSubmit(); } });
@@ -133,7 +132,7 @@ async function ask(request) {
       return;
     }
     if (!request) return;
-    status.innerHTML = '<span class="spinner inline"></span> Looking through your notes…';
+    status.innerHTML = '<span class="spinner"></span> Looking through your notes…';
     const { quiz: q } = await api.compose(request);
     if (!status.isConnected) return;
     status.textContent = '';
@@ -163,7 +162,7 @@ function coverOptions() {
   const opt = (v, text) => `<option value="${h(v)}">${h(text)}</option>`;
   return `${quiz.filters.concepts ? opt('named', `The ${plural(quiz.filters.concepts.length, 'concept')} picked for you`) : ''}
     ${opt('all', 'Everything')}${RECENT_DAYS.map(d => opt(`recent:${d}`, `Added in the last ${d} days`)).join('')}
-    <optgroup label="Topics">${kb.topics.map(t => opt(`topic:${t}`, t)).join('')}</optgroup>
+    <optgroup label="Topics">${kb.topics.map(t => opt(`topic:${t}`, topicName(t))).join('')}</optgroup>
     <optgroup label="Sources">${kb.sources.filter(s => s.ingested).map(s => opt(`source:${s.id}`, s.title)).join('')}</optgroup>
     <optgroup label="One concept and its neighbours">${kb.concepts.map(c => opt(`concept:${c.id}`, c.title)).join('')}</optgroup>`;
 }
@@ -172,9 +171,10 @@ function renderQuiz() {
   const box = app.querySelector('#quiz');
   if (!box) return;
   const f = quiz.filters;
-  box.innerHTML = `<h2>${h(quiz.title)}</h2>
-    ${quiz.reason ? `<p>${h(quiz.reason)}</p>` : ''}
-    <div id="preview"></div>
+  box.innerHTML = `<div class="quiz-head"><div><h2>${h(quiz.title)}</h2>
+      ${quiz.reason ? `<p>${h(quiz.reason)}</p>` : ''}<div id="preview"></div></div>
+      <button class="primary" id="go" disabled>Start</button></div>
+    <div id="why"></div>
     <div id="based-on"></div>
     <details class="fold" id="options"><summary>Options</summary><div class="form-grid">
       <label for="cover">Covers</label><select id="cover">${coverOptions()}</select>
@@ -182,9 +182,10 @@ function renderQuiz() {
       <label for="style">Style</label><select id="style">${Object.entries(STYLE_LABEL).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
       <label for="mix">Mix</label><select id="mix"><option value="balanced">New and due</option><option value="new">New material first</option><option value="review">Only what I've seen before</option></select>
       <label for="difficulty">Level</label><select id="difficulty"><option value="">Matched to me</option><option value="1">Recall</option><option value="2">Applying it</option><option value="3">Connecting ideas</option></select>
-      <span class="label">Types</span><div class="row" id="types" role="group" aria-label="Question types">${TYPES.map(t => `<label><input type="checkbox" value="${t}"${!f.types?.length || f.types.includes(t) ? ' checked' : ''}> ${TYPE_LABEL[t]}</label>`).join('')}</div>
+      <span class="label">Types</span><div class="row" id="types" role="group" aria-label="Question types">${TYPES.map(t => `<label class="check small"><input type="checkbox" value="${t}"${!f.types?.length || f.types.includes(t) ? ' checked' : ''}> ${TYPE_LABEL[t]}</label>`).join('')}</div>
     </div></details>
-    <div class="row"><button class="primary" id="go" disabled>Start</button><span id="write"></span><span class="muted small" id="status"></span></div>`;
+    <div class="row small" id="write"></div>
+    <div class="row small muted" id="status"></div>`;
   const $ = id => box.querySelector(id);
   $('#cover').value = f.concepts ? 'named' : quiz.scope;
   $('#style').value = f.style ?? 'interview';
@@ -217,7 +218,7 @@ async function previewQuiz() {
   if (!box) return;
   const none = quiz.filters.types?.length === 0 ? 'Choose at least one question type.' : quiz.filters.sources?.length === 0 ? 'Choose at least one source.' : null;
   const go = box.querySelector('#go');
-  if (none) { go.disabled = true; box.querySelector('#write').innerHTML = ''; box.querySelector('#preview').innerHTML = `<p class="muted">${none}</p>`; return; }
+  if (none) { go.disabled = true; box.querySelector('#write').innerHTML = ''; box.querySelector('#why').innerHTML = ''; box.querySelector('#preview').innerHTML = `<p>${none}</p>`; return; }
   const p = await api.preview(quiz);
   if (mine !== previewNo || !box.isConnected) return; // a later change is already on its way
   renderPlan(p);
@@ -230,15 +231,14 @@ async function previewQuiz() {
 function renderSources(p) {
   const box = app.querySelector('#based-on'), ids = Object.keys(p.sources).sort((a, b) => p.sources[b] - p.sources[a]);
   const { kind, value } = parseScope(quiz.scope);
-  if (kind === 'source' && !quiz.filters.concepts) { box.innerHTML = `<p class="small muted">Based on ${h(sourceTitle(value))}</p>`; return; }
+  if (kind === 'source' && !quiz.filters.concepts) { box.innerHTML = ''; return; } // the title says it
   if (!ids.length) { box.innerHTML = ''; return; }
   if (box.contains(document.activeElement)) return; // ticking away: don't move the boxes
   const on = id => !quiz.filters.sources || quiz.filters.sources.includes(id);
-  const list = `<div class="source-list">${ids.map(id => `<label><input type="checkbox" value="${h(id)}"${on(id) ? ' checked' : ''}> ${h(sourceTitle(id))} <span class="muted small">${plural(p.sources[id], 'question')}</span></label>`).join('')}</div>`;
+  const list = `<div class="source-list">${ids.map(id => `<label class="check"><input type="checkbox" value="${h(id)}"${on(id) ? ' checked' : ''}> ${h(sourceTitle(id))} <span class="muted small">${plural(p.sources[id], 'question')}</span></label>`).join('')}</div>`;
   const wasOpen = box.querySelector('details')?.open;
   const n = ids.filter(on).length;
-  box.innerHTML = ids.length > 4 ? `<details class="fold"${wasOpen ? ' open' : ''}><summary>Based on ${n === ids.length ? plural(n, 'source') : `${n} of ${ids.length} sources`}</summary>${list}</details>`
-    : `<fieldset><legend class="section-label">Based on</legend>${list}</fieldset>`;
+  box.innerHTML = `<details class="fold"${wasOpen ? ' open' : ''}><summary>Based on ${ids.length === 1 ? h(sourceTitle(ids[0])) : n === ids.length ? plural(n, 'source') : `${n} of ${ids.length} sources`}</summary>${list}</details>`;
   box.querySelectorAll('input').forEach(i => i.addEventListener('change', () => {
     const ticked = [...box.querySelectorAll('input:checked')].map(x => x.value);
     quiz = { ...quiz, filters: { ...quiz.filters, sources: ticked.length === ids.length ? undefined : ticked } };
@@ -250,15 +250,15 @@ const MAX_WRITE_CONCEPTS = 30; // beyond this a request is too broad to write a 
 /** Offer to have the missing questions written before starting. */
 function renderWrite(p) {
   const box = app.querySelector('#write'), missing = quiz.size - p.ready;
-  if (activeJobs().some(j => j.kind === 'generate')) { box.innerHTML = '<span class="small muted"><span class="spinner inline"></span> Writing questions. Start now, or wait a few minutes.</span>'; return; }
+  if (activeJobs().some(j => j.kind === 'generate')) { box.innerHTML = '<span class="small muted"><span class="spinner"></span> Writing questions. Start now, or wait a few minutes.</span>'; return; }
   if (missing <= 0 || quiz.mix === 'review' || !p.concepts.length || p.concepts.length > MAX_WRITE_CONCEPTS) { box.innerHTML = ''; return; }
-  box.innerHTML = `<button id="write-more">Write ${missing} more first</button>`;
+  box.innerHTML = `<span class="muted">Only ${p.ready} ready.</span><button class="small" id="write-more">Write ${missing} more first</button>`;
   action(box.querySelector('#write-more'), async () => {
     const { concepts, ...f } = quiz.filters;
     const { kind, value } = parseScope(quiz.scope);
     await api.generate({ title: quiz.title, concepts: p.concepts, n: Math.min(50, missing), ...f, ...(kind === 'source' && !concepts ? { sources: [value] } : {}), ...(quiz.request ? { request: quiz.request } : {}) });
     toast('Writing questions. This takes a few minutes; the card updates when they are ready.');
-    box.innerHTML = '<span class="small muted"><span class="spinner inline"></span> Writing questions. Start now, or wait a few minutes.</span>';
+    box.innerHTML = '<span class="small muted"><span class="spinner"></span> Writing questions. Start now, or wait a few minutes.</span>';
   });
 }
 
@@ -283,13 +283,14 @@ function whyText(it) {
 const ORDER_TEXT = { recent: 'newest material first', oldest: 'oldest material first', random: 'in random order' };
 
 function renderPlan(p) {
-  const box = app.querySelector('#preview');
+  const box = app.querySelector('#preview'), why = app.querySelector('#why');
   const { counts: c, available: a } = p.plan;
   const total = p.items.length;
   const keys = ['due', 'new', 'followup', 'ahead', 'extra'].filter(k => c[k]);
   const lines = [];
   if (!p.concepts.length) {
-    box.innerHTML = `<p class="small muted">${p.scope.startsWith('recent:') ? `Nothing was added in the last ${p.scope.slice(7)} days. Try a longer period.` : 'Nothing here yet.'}</p>`;
+    why.innerHTML = '';
+    box.innerHTML = `<p>${p.scope.startsWith('recent:') ? `Nothing was added in the last ${p.scope.slice(7)} days. Try a longer period.` : 'Nothing here yet.'}</p>`;
     return;
   }
   if (p.fixes) lines.push(`${plural(p.fixes, 'miss', 'misses')} to fix first, so you aren't quizzed on ${p.fixes === 1 ? 'it' : 'them'} again yet.`);
@@ -315,15 +316,15 @@ function renderPlan(p) {
   else if (!p.plan.review_ahead && total < p.size && a.ahead) lines.push(`Review ahead is off, so the session stops at ${total}.`);
   if (c.extra) lines.push(`${plural(c.extra, 'second question')} on concepts already in the session.`);
 
-  const summary = [p.fixes && plural(p.fixes, 'fix', 'fixes'), c.due && `${c.due} due`, c.new && `${c.new} new`, c.followup && plural(c.followup, 'follow-up'), c.ahead + c.extra && `${c.ahead + c.extra} extra`].filter(Boolean);
-  box.innerHTML = `<p>${summary.length ? `<b>${plural(total, 'question')}</b>${p.fixes || total ? ': ' : ''}${summary.join(', ')}.${p.items.some(i => i.warmup) ? ' Starts with a quick warm-up.' : ''}` : 'Nothing is ready to ask here.'}</p>
-    <details class="small"><summary>Why these?</summary>${total ? `<div class="plan-bar" role="img" aria-label="${keys.map(k => `${c[k]} ${REASONS[k].label}`).join(', ')}">${keys.map(k =>
+  const summary = [c.due && `${c.due} due`, c.new && `${c.new} new`, c.followup && plural(c.followup, 'follow-up'), c.ahead && `${c.ahead} ahead of time`, c.extra && `${c.extra} extra`].filter(Boolean);
+  box.innerHTML = `<p>${p.fixes ? `${plural(p.fixes, 'fix', 'fixes')} first${total ? ', then ' : '.'}` : ''}${total ? `<b>${plural(total, 'question')}</b>: ${summary.join(', ')}.` : p.fixes ? '' : 'Nothing is ready to ask here.'}</p>`;
+  why.innerHTML = `<details class="fold"${why.querySelector('[open]') ? ' open' : ''}><summary>Why these questions</summary>${total ? `<div class="plan-bar" role="img" aria-label="${keys.map(k => `${c[k]} ${REASONS[k].label}`).join(', ')}">${keys.map(k =>
       `<div style="flex:${c[k]};background:${REASONS[k].color}" title="${c[k]} ${h(REASONS[k].label.toLowerCase())}"></div>`).join('')}</div>
-    <div class="plan-legend small">${keys.map(k => `<span><i style="background:${REASONS[k].color}"></i>${h(REASONS[k].label)} <b>${c[k]}</b></span>`).join('')}</div>` : ''}
+    <div class="plan-legend small">${keys.map(k => `<span><i class="dot" style="background:${REASONS[k].color}"></i>${h(REASONS[k].label)} <b>${c[k]}</b></span>`).join('')}</div>` : ''}
     <ul class="plan-why small">${lines.map(l => `<li>${l}</li>`).join('')}</ul>
-    ${total ? `<div class="table-scroll"><table class="plain fit"><thead><tr><th>#</th><th>Concept</th><th>Why</th></tr></thead><tbody>
-      ${p.items.map((it, i) => `<tr><td class="num muted">${i + 1}</td><td>${h(conceptTitle(it.concept_id))}<div class="muted">${h(it.topic)}</div></td>
-        <td><span class="reason-dot" style="background:${REASONS[it.reason]?.color}"></span>${h(whyText(it))}</td></tr>`).join('')}
+    ${total ? `<div class="table-scroll"><table class="plain small"><thead><tr><th>#</th><th>Concept</th><th>Why</th></tr></thead><tbody>
+      ${p.items.map((it, i) => `<tr><td class="num muted">${i + 1}</td><td>${h(conceptTitle(it.concept_id))}<div class="sub">${h(topicName(it.topic))}</div></td>
+        <td><span class="dot" style="background:${REASONS[it.reason]?.color}"></span>${h(whyText(it))}</td></tr>`).join('')}
     </tbody></table></div>` : ''}</details>`;
 }
 
@@ -333,8 +334,8 @@ function updateStatus() {
   const grading = activeJobs().some(j => j.kind === 'review') || kb.jobs.some(j => j.kind === 'review');
   const pending = kb.stats.totals.pending;
   if (!pending) { el.textContent = ''; return; }
-  el.innerHTML = grading ? `<span class="spinner" style="display:inline-block;vertical-align:middle"></span> Claude is grading ${plural(pending, 'written answer')}…`
-    : `${plural(pending, 'answer')} waiting for Claude. ${kb.automation.review.enabled ? 'Grading starts when a session ends.' : ''} <button class="ghost small" id="grade-now">Grade now</button>`;
+  el.innerHTML = grading ? `<span class="spinner"></span> Claude is grading ${plural(pending, 'written answer')}…`
+    : `${plural(pending, 'answer')} waiting for Claude. ${kb.automation.review.enabled ? 'Grading starts when a session ends.' : ''} <button class="small" id="grade-now">Grade now</button>`;
   const b = el.querySelector('#grade-now');
   if (b) action(b, async () => { await api.review(); toast('Grading started. Results appear here when Claude is done.'); });
 }
@@ -345,33 +346,33 @@ function markReviewsSeen(newest) {
 
 /** Grades that arrived after the learner left: one line, opened on request. Misses come back as fixes. */
 function reviewedPanel(reviews) {
-  return `<details class="card" id="reviewed"><summary>Claude graded ${plural(reviews.length, 'answer')} since last time</summary>${reviews.map(reviewItem).join('')}</details>`;
+  return `<section class="card" id="reviewed-card"><details class="fold plain" id="reviewed"><summary>Claude graded ${plural(reviews.length, 'answer')} since last time</summary>${reviews.map(reviewItem).join('')}</details></section>`;
 }
+
+const MARK = { hit: `<span class="t-good">${icon('check')}</span>`, half: `<span class="t-warn">${icon('half')}</span>`, miss: `<span class="t-bad">${icon('x')}</span>` };
+const MARK_TEXT = { hit: 'Covered', half: 'Partly covered', miss: 'Missed' };
 
 function reviewItem(r) {
   const q = r.question;
   if (!q) return '';
   const hit = new Set(r.points_hit), half = new Set(r.points_partial ?? []), self = new Set(r.self_points ?? []);
-  const mark = i => (hit.has(i) ? '✓' : half.has(i) ? '◐' : '✗');
+  const mark = i => (hit.has(i) ? 'hit' : half.has(i) ? 'half' : 'miss');
   const disputing = activeJobs().some(j => j.kind === 'review' && j.params.attempt_ids?.includes(r.attempt_id));
   const notes = new Map((r.missed_notes ?? []).map(n => [n.index, n.note]));
-  return `<div class="review-item ${r.differs ? 'differs' : ''}">
-    <div class="row small"><span class="chip">${h(q.type)}</span>
-      <span>You ${pct(r.self_score)} → Claude <b>${pct(r.score)}</b></span>
-      ${r.differs ? '<span class="chip pending">differs</span>' : '<span class="chip good">agrees</span>'}
+  return `<div class="review-item">
+    <div>${md(promptOf(q))}</div>
+    <div class="row small"><span>Claude <b>${pct(r.score)}</b></span><span class="muted">You ${pct(r.self_score)}</span>
       ${r.dispute != null ? '<span class="chip">re-graded after your dispute</span>' : r.regrade ? '<span class="chip">re-graded</span>' : ''}
-      ${r.rubric_issue ? '<span class="chip" title="' + h(r.rubric_issue) + '">rubric flagged for rewrite</span>' : ''}</div>
-    <div style="margin:6px 0">${md(promptOf(q))}</div>
-    ${r.response != null && r.response !== '' ? `<div class="section-label">Your answer</div><div class="your-answer small">${h(r.response)}</div>` : ''}
-    <div class="section-label">Claude's feedback</div>
-    <ul class="small" style="margin:0 0 6px;padding-left:0;list-style:none">
-      ${r.rubric.map((kp, i) => `<li>${mark(i)} ${h(kp.point)}${half.has(i) ? ' <span class="muted">(partly)</span>' : ''}${self.has(i) !== (hit.has(i) || half.has(i)) ? ` <span class="chip pending">you: ${self.has(i) ? '✓' : '✗'}</span>` : ''}
-        ${notes.has(i) ? `<div class="muted">${h(notes.get(i))}</div>` : ''}
-        ${(r.follow_ups ?? []).filter(f => f.point === i).map(f => `<div class="small">→ Follow-up added: <i>${h(f.prompt)}</i></div>`).join('')}</li>`).join('')}
+      ${r.rubric_issue ? '<span class="chip" title="' + h(r.rubric_issue) + '">question flagged for rewrite</span>' : ''}</div>
+    ${r.comment ? `<p>${h(r.comment)}</p>` : ''}
+    <ul class="points">
+      ${r.rubric.map((kp, i) => `<li>${MARK[mark(i)]}<div><span class="visually-hidden">${MARK_TEXT[mark(i)]}: </span>${withCode(kp.point)}${self.has(i) !== (hit.has(i) || half.has(i)) ? ` <span class="muted small">(you ${self.has(i) ? 'ticked' : "didn't tick"} this)</span>` : ''}
+        ${notes.has(i) ? `<div class="muted small">${h(notes.get(i))}</div>` : ''}
+        ${(r.follow_ups ?? []).filter(f => f.point === i).map(f => `<div class="muted small">A follow-up will come back later: ${h(f.prompt)}</div>`).join('')}</div></li>`).join('')}
     </ul>
-    ${r.comment ? `<p class="small explain">${h(r.comment)}</p>` : ''}
+    ${r.response != null && r.response !== '' ? `<details class="fold plain small"><summary>Your answer</summary><div class="your-answer">${h(r.response)}</div></details>` : ''}
     ${r.score < 1 ? `<div class="dispute" data-attempt="${h(r.attempt_id)}">${disputing
-      ? '<span class="small muted"><span class="spinner" style="display:inline-block;vertical-align:middle"></span> Re-grading…</span>'
+      ? '<span class="small muted"><span class="spinner"></span> Re-grading…</span>'
       : '<button class="ghost small" data-dispute>Dispute this grade</button>'}</div>` : ''}
   </div>`;
 }
@@ -381,15 +382,15 @@ document.addEventListener('click', e => {
   const btn = e.target.closest('[data-dispute]');
   if (!btn) return;
   const box = btn.closest('.dispute');
-  box.innerHTML = `<div class="flagbox" style="margin-top:6px">
+  box.innerHTML = `<div class="panel">
     <label class="small" for="dn-${box.dataset.attempt}">What did the grader miss? (optional)</label>
-    <input type="text" id="dn-${box.dataset.attempt}" style="width:100%;margin-top:4px" placeholder="e.g. &quot;my caveat is also valid&quot;, &quot;I said this in the second bullet&quot;">
-    <div class="row" style="margin-top:8px"><span class="spacer"></span><button class="ghost small" data-cancel>Cancel</button><button class="primary small" data-send>Re-grade</button></div></div>`;
+    <input type="text" id="dn-${box.dataset.attempt}" class="wide mt" placeholder="e.g. &quot;my caveat is also valid&quot;, &quot;I said this in the second bullet&quot;">
+    <div class="row end mt"><button class="ghost small" data-cancel>Cancel</button><button class="primary small" data-send>Re-grade</button></div></div>`;
   box.querySelector('input').focus();
   box.querySelector('[data-cancel]').addEventListener('click', () => { box.innerHTML = '<button class="ghost small" data-dispute>Dispute this grade</button>'; });
   action(box.querySelector('[data-send]'), async () => {
     await api.dispute(box.dataset.attempt, box.querySelector('input').value.trim());
-    box.innerHTML = '<span class="small muted"><span class="spinner" style="display:inline-block;vertical-align:middle"></span> Re-grading… the result replaces this one.</span>';
+    box.innerHTML = '<span class="small muted"><span class="spinner"></span> Re-grading… the result replaces this one.</span>';
   });
 });
 
@@ -433,20 +434,16 @@ function renderQuestion() {
   session.current = st;
 
   app.innerHTML = `
-    <div class="progress"><div style="width:${(session.i / session.items.length) * 100}%"></div></div>
+    <div class="q-top"><span class="muted small nowrap">${session.i + 1} of ${session.items.length}</span>
+      <div class="progress" aria-hidden="true"><div style="width:${((session.i + 1) / session.items.length) * 100}%"></div></div>
+      <button class="ghost small" id="end-btn">End session</button></div>
     <section class="card" id="qcard">
       <div class="q-head">
-        <span class="muted small">Question ${session.i + 1} of ${session.items.length}</span>
-        <span class="chip">${h(item.topic)}</span>
-        <span class="chip">${h(TYPE_LABEL[q.type])}</span>
-        ${item.warmup ? '<span class="chip">warm-up</span>' : ''}
-        <span class="chip" title="${h(whyText(item))}"><span class="reason-dot" style="background:${REASONS[item.reason]?.color}"></span>${h(REASONS[item.reason]?.chip ?? item.reason)}</span>
-        <span class="spacer"></span>
-        <button class="ghost small" id="know-btn" title="Archive this concept: stop asking about it">✓ I know this</button>
-        <button class="ghost small" id="flag-btn" title="Report a wrong, ambiguous or badly written question">⚑ Flag</button>
-        <button class="ghost small" id="end-btn">End session</button>
+        <div><b>${h(topicName(item.topic))}</b> <span class="muted small">${item.warmup ? 'Warm-up, ' : ''}${h(item.warmup ? TYPE_LABEL[q.type] : TYPE_LABEL[q.type][0].toUpperCase() + TYPE_LABEL[q.type].slice(1))}</span>
+          <div class="muted small"><span class="dot" style="background:${REASONS[item.reason]?.color}"></span>${h(whyText(item))}</div></div>
+        <button class="ghost small" id="know-btn" title="Archive this concept: stop asking about it">${icon('check')}I know this</button>
+        <button class="ghost small" id="flag-btn" title="Report a wrong, ambiguous or badly written question">${icon('flag')}Flag</button>
       </div>
-      <div class="why small muted">Why this question: ${h(whyText(item))}</div>
       <div id="flagbox"></div>
       ${q.type === 'cloze' ? '' : `<div class="q-prompt">${md(q.prompt)}</div>`}
       <div id="answer"></div>
@@ -467,7 +464,7 @@ function renderQuestion() {
 
   if (q.type === 'mc') {
     answer.innerHTML = `<div class="options">${q.options.map((o, i) =>
-      `<button class="option" data-i="${i}" aria-pressed="false"><span class="key">${'ABCDEF'[i]}</span><span>${h(o)}</span></button>`).join('')}</div>`;
+      `<button class="option" data-i="${i}" aria-pressed="false"><span class="key">${'ABCDEF'[i]}</span><span>${withCode(o)}</span></button>`).join('')}</div>`;
     answer.querySelectorAll('.option').forEach(b => b.addEventListener('click', () => {
       if (st.confidence) return;
       answer.querySelectorAll('.option').forEach(x => x.setAttribute('aria-pressed', 'false'));
@@ -485,7 +482,7 @@ function renderQuestion() {
     input.focus();
   } else {
     answer.innerHTML = `<textarea id="text-input" rows="${q.type === 'long' ? 10 : 5}" placeholder="Write your answer before seeing anything else…"></textarea>
-      <p class="muted small" style="margin-top:6px">${q.type === 'long' ? 'Bullet points are fine. Aim for the core idea, the reasoning, and how it connects to related ideas; points you miss come back as short follow-up questions, not this whole question.' : 'A few sentences or bullet points.'} <span class="kbd">⌘/Ctrl+Enter</span> to continue.</p>`;
+      <p class="muted small flush mt">${q.type === 'long' ? 'Bullet points are fine. Cover the core idea, the reasoning and what it connects to.' : 'A few sentences or bullet points.'} <span class="kbd">⌘/Ctrl+Enter</span> to continue.</p>`;
     const ta = answer.querySelector('#text-input');
     ta.addEventListener('input', () => { st.response = ta.value; setReady(ta.value.trim().length > 0); });
     ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && ta.value.trim()) confButtons[1].focus(); });
@@ -506,13 +503,13 @@ function renderQuestion() {
     const id = st.item.concept_id;
     await api.focus({ concept: id, archived: true });
     const b = app.querySelector('#know-btn');
-    b.textContent = '✓ Archived';
+    b.innerHTML = `${icon('check')}Archived`;
     toast(`Archived “${h(conceptTitle(id))}”: it won't come up in sessions. <a href="#" id="undo-archive">Undo</a>`);
     document.getElementById('undo-archive')?.addEventListener('click', async e => {
       e.preventDefault();
       await api.focus({ concept: id, archived: false });
       toast(`“${h(conceptTitle(id))}” is back.`);
-      b.textContent = '✓ I know this';
+      b.innerHTML = `${icon('check')}I know this`;
     });
   });
   app.querySelector('#end-btn').addEventListener('click', () => finish());
@@ -529,13 +526,13 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && st.saved && document.activeElement?.tagName !== 'BUTTON') app.querySelector('#next-btn')?.click();
 });
 
-const nextLabel = () => `${session.i + 1 < session.items.length ? 'Next' : 'Finish'} <span class="kbd" style="color:inherit">↵</span>`;
+const nextLabel = () => `${session.i + 1 < session.items.length ? 'Next' : 'Finish'} <span class="kbd">↵</span>`;
 
 function reveal(st) {
   const { q } = st;
   const box = app.querySelector('#reveal');
   const explanation = `<div class="section-label">Why</div><div class="explain">${md(q.explanation)}</div>`;
-  const nextBtn = `<div class="row" style="margin-top:16px"><span class="spacer"></span><button class="primary" id="next-btn">${nextLabel()}</button></div>`;
+  const nextBtn = `<div class="row end mt2"><button class="primary" id="next-btn">${nextLabel()}</button></div>`;
 
   if (q.type === 'mc') {
     const ok = st.response === q.answer;
@@ -544,17 +541,17 @@ function reveal(st) {
       else if (i === st.response) b.classList.add('wrong');
       b.disabled = true;
     });
-    box.innerHTML = `<div class="verdict ${ok ? 'good' : 'bad'}">${ok ? '✓ Correct' : `✗ Not quite. The answer is ${'ABCDEF'[q.answer]}.`}</div>${explanation}${nextBtn}`;
+    box.innerHTML = `<div class="verdict ${ok ? 'good' : 'bad'}">${ok ? `${icon('check')}Correct` : `${icon('x')}Not quite. The answer is ${'ABCDEF'[q.answer]}.`}</div>${explanation}${nextBtn}`;
     save(st, {});
   } else if (q.type === 'cloze') {
     const ok = clozeMatches(q, st.response);
     const accepted = `<p class="small muted">Accepted: ${q.accept.map(a => `<code>${h(a)}</code>`).join(', ')}</p>`;
     if (ok) {
-      box.innerHTML = `<div class="verdict good">✓ Correct</div>${accepted}${explanation}${nextBtn}`;
+      box.innerHTML = `<div class="verdict good">${icon('check')}Correct</div>${accepted}${explanation}${nextBtn}`;
       save(st, {});
     } else {
-      box.innerHTML = `<div class="verdict bad">✗ Doesn't match. You wrote <code>${h(st.response)}</code>.</div>${accepted}${explanation}
-        <div class="row" style="margin-top:16px"><button id="claim-btn">I was right, ask Claude</button><span class="spacer"></span>
+      box.innerHTML = `<div class="verdict bad">${icon('x')}<span>Doesn't match. You wrote <code>${h(st.response)}</code>.</span></div>${accepted}${explanation}
+        <div class="row mt2"><button id="claim-btn">I was right, ask Claude</button><span class="spacer"></span>
         <button class="primary" id="accept-btn">Accept and continue</button></div>`;
       box.querySelector('#accept-btn').addEventListener('click', () => save(st, {}, true));
       box.querySelector('#claim-btn').addEventListener('click', () => save(st, { claim_correct: true }, true));
@@ -563,11 +560,11 @@ function reveal(st) {
     const kps = q.key_points;
     box.innerHTML = `
       <div class="section-label">Tick the points your answer covered</div>
-      <ul class="checklist">${kps.map((kp, i) => `<li><label><input type="checkbox" data-i="${i}"><span>${h(kp.point)}</span><span class="chip">${h(conceptTitle(kp.concept))}</span></label></li>`).join('')}</ul>
+      <ul class="checklist">${kps.map((kp, i) => `<li><label><input type="checkbox" data-i="${i}"><span>${withCode(kp.point)}</span></label></li>`).join('')}</ul>
       <div class="section-label">Model answer</div>
       <div class="explain">${md(q.model_answer)}</div>
       ${explanation}
-      <div class="row" style="margin-top:16px"><span class="muted small" id="self-score">0 of ${kps.length} points</span><span class="spacer"></span>
+      <div class="row mt2"><span class="muted small" id="self-score">0 of ${kps.length} points</span><span class="spacer"></span>
         <button class="primary" id="grade-btn">Save self-grade</button></div>`;
     const boxes = [...box.querySelectorAll('.checklist input')];
     boxes.forEach(b => b.addEventListener('change', () => {
@@ -600,9 +597,9 @@ async function save(st, extra, rerender = false) {
     if (rerender) {
       box.querySelectorAll('.row').forEach(r => r.remove());
       const msg = attempt.needs_review
-        ? `<div class="verdict pending">Saved. Provisional ${pct(grade.score)}; Claude is grading it while you carry on.</div>`
-        : `<div class="verdict bad">Saved as incorrect.</div>`;
-      box.insertAdjacentHTML('beforeend', `${msg}<div class="row" style="margin-top:12px"><span class="spacer"></span><button class="primary" id="next-btn">${nextLabel()}</button></div>`);
+        ? `<div class="verdict pending mt2">Saved. Claude is grading it while you carry on.</div>`
+        : `<div class="verdict bad mt2">Saved as incorrect.</div>`;
+      box.insertAdjacentHTML('beforeend', `${msg}<div class="row end"><button class="primary" id="next-btn">${nextLabel()}</button></div>`);
     }
     const btn = box.querySelector('#next-btn');
     btn.disabled = false;
@@ -611,7 +608,7 @@ async function save(st, extra, rerender = false) {
   } catch (e) {
     // Next has no handler until a save succeeds, so offer a retry rather than a dead button.
     box.querySelector('#save-error')?.remove();
-    box.insertAdjacentHTML('afterbegin', `<div class="banner bad" id="save-error">Could not save this attempt: ${h(e.message)}
+    box.insertAdjacentHTML('afterbegin', `<div class="banner bad" id="save-error"><div>Could not save this answer: ${h(e.message)}</div>
       <button class="small" id="retry-save">Try again</button></div>`);
     box.querySelector('#retry-save').addEventListener('click', () => { box.querySelector('#save-error').remove(); save(st, extra, rerender); });
   }
@@ -620,18 +617,18 @@ async function save(st, extra, rerender = false) {
 function openFlag(st) {
   const box = app.querySelector('#flagbox');
   if (st.flagged) return;
-  box.innerHTML = `<div class="flagbox">
+  box.innerHTML = `<div class="panel">
     <div class="row"><label for="flag-reason">What's wrong?</label>
       <select id="flag-reason"><option value="wrong">The answer is wrong</option><option value="ambiguous">Ambiguous</option>
         <option value="badly-written">Badly written</option><option value="other">Other</option></select></div>
-    <input type="text" id="flag-note" placeholder="Optional note for the rewrite" style="width:100%;margin-top:8px">
-    <div class="row" style="margin-top:8px"><span class="spacer"></span><button class="ghost" id="flag-cancel">Cancel</button><button class="primary" id="flag-save">Flag question</button></div></div>`;
+    <input type="text" id="flag-note" placeholder="Optional note for the rewrite" class="wide mt">
+    <div class="row end mt"><button class="ghost small" id="flag-cancel">Cancel</button><button class="primary small" id="flag-save">Flag question</button></div></div>`;
   box.querySelector('#flag-cancel').addEventListener('click', () => (box.innerHTML = ''));
   action(box.querySelector('#flag-save'), async () => {
     const note = box.querySelector('#flag-note').value.trim();
     await api.flag({ question_id: st.q.id, reason: box.querySelector('#flag-reason').value, ...(note ? { note } : {}) });
     st.flagged = true;
-    box.innerHTML = `<p class="small muted">⚑ Flagged. It won't be asked again until it's rewritten${kb.automation.rewrite_flagged ? ', which happens automatically after this session' : ''}.</p>`;
+    box.innerHTML = `<p class="small muted flush">Flagged. It won't be asked again until it's rewritten${kb.automation.rewrite_flagged ? ', which happens automatically after this session' : ''}.</p>`;
     app.querySelector('#flag-btn').disabled = true;
   });
 }
@@ -642,7 +639,7 @@ async function finish() {
   session.current = null;
   session.done = true;
   if (session.results.length) {
-    try { await api.endSession(session.id); } catch (e) { toast(`✗ ${h(e.message)}`, 'bad'); }
+    try { await api.endSession(session.id); } catch (e) { toast(h(e.message), 'bad'); }
   }
   app.innerHTML = '';
   await refreshSummary();
@@ -668,15 +665,16 @@ function renderSummary(live) {
 
   if (!app.querySelector('#sum-head')) {
     app.innerHTML = `<section class="card" id="sum-head"></section><section class="card hidden" id="sum-fix"></section><section class="card hidden" id="sum-details"></section>
-      <div class="row" style="margin-top:16px"><button id="again-btn">New session</button><a class="btn" href="dashboard.html">Progress</a></div>`;
+      <div class="row"><button id="again-btn">New session</button><a class="btn ghost" href="dashboard.html">See progress</a></div>`;
     app.querySelector('#again-btn').addEventListener('click', () => { session = null; start(); });
   }
   const streak = live.streak ?? kb.stats.streak;
   app.querySelector('#sum-head').innerHTML = rows.length || session.fixed ? `
     <h1>${[!rows.length && `${plural(session.fixed, 'gap')} fixed`, solid && `${solid} solid`, partly && `${partly} partly there`, missed && `${missed} missed`].filter(Boolean).join(', ')}</h1>
-    <p class="muted" style="margin:0">${streak.today_count >= streak.threshold ? `Streak day done: ${streak.today_count} today.` : `${streak.today_count} of ${streak.threshold} for today's streak. A fixed miss counts as an answer.`}</p>
-    ${pending ? `<p class="small" style="margin:8px 0 0">${live.grading
-      ? `<span class="spinner" style="display:inline-block;vertical-align:middle"></span> Claude is still grading ${plural(pending, 'answer')}.`
+    ${rows.length ? `<div class="score" aria-hidden="true">${[['good', solid], ['part', partly], ['bad', missed]].map(([k, n]) => (n ? `<i class="${k}" style="flex:${n}"></i>` : '')).join('')}</div>` : ''}
+    <p class="muted flush">${streak.today_count >= streak.threshold ? `Streak day done: ${streak.today_count} today.` : `${streak.today_count} of ${streak.threshold} for today's streak. A fixed miss counts as an answer.`}</p>
+    ${pending ? `<p class="small flush mt">${live.grading
+      ? `<span class="spinner"></span> Claude is still grading ${plural(pending, 'answer')}.`
       : `${plural(pending, 'answer')} waiting for Claude. <button class="small" id="grade-now">Grade now</button>`}</p>` : ''}`
     : '<h1>No questions answered</h1>';
   const g = app.querySelector('#grade-now');
@@ -701,8 +699,8 @@ function renderSummary(live) {
   if (details.querySelector('.dispute input')) return; // a dispute is being written
   const open = new Set([...details.querySelectorAll('details[open]')].map(d => d.dataset.id));
   details.classList.toggle('hidden', !rows.length);
-  details.innerHTML = `<h2>Details</h2>${rows.map(r => `<details class="fold" data-id="${h(r.attempt.id)}"${open.has(r.attempt.id) ? ' open' : ''}>
-    <summary>${h(truncate(promptOf(r.q), 90))}${isPending(r) ? '<span class="chip pending">grading</span>'
-      : scoreOf(r) >= FULL ? '<span class="chip good">✓</span>' : `<span class="chip ${scoreOf(r) < MISS ? 'bad' : 'pending'}">${pct(scoreOf(r))}</span>`}</summary>
-    ${r.live?.review ? reviewItem(r.live.review) : `<div class="review-item small">${r.q.type === 'mc' ? `<p><b>${h(r.q.options[r.q.answer])}</b></p>` : r.q.type === 'cloze' ? `<p><b>${h(r.q.accept[0])}</b></p>` : ''}${md(r.q.explanation)}</div>`}</details>`).join('')}`;
+  details.innerHTML = `<h2 class="card-head">Your answers</h2>${rows.map(r => `<details class="fold" data-id="${h(r.attempt.id)}"${open.has(r.attempt.id) ? ' open' : ''}>
+    <summary><span>${h(truncate(promptOf(r.q).replace(/[`*]/g, ''), 90))}</span>${isPending(r) ? '<span class="chip pending">grading</span>'
+      : scoreOf(r) >= FULL ? '<span class="chip good">solid</span>' : `<span class="chip ${scoreOf(r) < MISS ? 'bad' : 'pending'}">${pct(scoreOf(r))}</span>`}</summary>
+    ${r.live?.review ? reviewItem(r.live.review) : `<div class="review-item small">${r.q.type === 'mc' ? `<p><b>${withCode(r.q.options[r.q.answer])}</b></p>` : r.q.type === 'cloze' ? `<p><b>${h(r.q.accept[0])}</b></p>` : ''}${md(r.q.explanation)}</div>`}</details>`).join('')}`;
 }

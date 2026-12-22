@@ -1,7 +1,7 @@
 // The fix card: teaches one missed answer in a few lines, then has the learner say it back.
 // Also the quick recall that brings the same point back later in the session.
 import { api } from './api.js';
-import { escapeHtml as h, action } from './common.js';
+import { icon, withCode, escapeHtml as h, action } from './common.js';
 import { renderMarkdown } from '/core/markdown.js';
 
 const md = s => renderMarkdown(s ?? '').html;
@@ -22,7 +22,7 @@ function ideaHtml({ question: q, missed, lesson }, teach = false) {
   const [why, moreWhy] = clip(q.explanation);
   const extra = [];
   let main;
-  if (q.type === 'mc') main = `<p><b>${h(q.options[q.answer])}</b></p>${md(why)}`;
+  if (q.type === 'mc') main = `<p><b>${withCode(q.options[q.answer])}</b></p>${md(why)}`;
   else if (q.type === 'cloze') main = `<p>${h(q.text).replace('___', () => `<b>${h(q.accept[0])}</b>`)}</p>${md(why)}`;
   else {
     main = missed.slice(0, 2).map((m, i) => `<div class="point">${md(m.point)}</div>${m.note && i === 0 ? `<p>${h(m.note)}</p>` : ''}`).join('') || md(why);
@@ -31,7 +31,7 @@ function ideaHtml({ question: q, missed, lesson }, teach = false) {
   }
   if (['mc', 'cloze'].includes(q.type) && moreWhy) extra.push(md(moreWhy));
   if (lesson) extra[teach ? 'unshift' : 'push'](`<div class="section-label">From your notes</div>${md(lesson)}`);
-  return `<div class="idea">${main}</div>${extra.length ? `<details class="idea-more small"${teach ? ' open' : ''}><summary>${teach ? 'The short lesson' : 'More'}</summary>${extra.join('')}</details>` : ''}`;
+  return `<div class="idea">${main}</div>${extra.length ? `<details class="fold idea-more small"${teach ? ' open' : ''}><summary>${teach ? 'The short lesson' : 'More'}</summary>${extra.join('')}</details>` : ''}`;
 }
 
 /**
@@ -44,7 +44,7 @@ export function showFix(box, fix, { title = 'Not quite', showQuestion = false, c
   const turns = [];
   let busy = false;
   box.innerHTML = `<div class="fix">
-    <h2 class="fix-title">${h(title)}</h2>
+    <h2 class="fix-title">${cover && !teach ? icon('x') : ''}${h(title)}</h2>
     ${showQuestion ? `<div class="fix-q">${promptHtml(fix.question)}</div>` : ''}
     <div class="fix-idea">${ideaHtml(fix, teach)}</div>
     <button class="ghost small hidden" data-peek>Peek at the answer</button>
@@ -142,8 +142,8 @@ export function showRecall(box, fix, { onDone }) {
     <p class="muted small">You fixed this a few minutes ago. What was the idea?</p>
     <div class="fix-q">${promptHtml(fix.question)}</div>
     <textarea id="fix-text" rows="3" aria-label="Your answer"></textarea>
-    <div class="row" style="margin-top:10px"><button class="primary" data-show disabled>Show the answer</button></div>
-    <div class="fix-idea hidden">${ideaHtml(fix)}<div class="row"><button class="primary" data-yes>I had it</button><button data-no>Not quite</button></div></div></div>`;
+    <div class="row mt"><button class="primary" data-show disabled>Show the answer</button></div>
+    <div class="fix-idea mt2 hidden">${ideaHtml(fix)}<div class="row mt2"><button class="primary" data-yes>I had it</button><button data-no>Not quite</button></div></div></div>`;
   const $ = s => box.querySelector(s), ta = $('#fix-text');
   ta.addEventListener('input', () => { $('[data-show]').disabled = !ta.value.trim(); });
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) $('[data-show]').click(); });

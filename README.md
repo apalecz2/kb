@@ -127,15 +127,15 @@ Common fields:
   It defaults by kind. Notes prefer higher-trust sources when they disagree.
 - **Topic**: where the notes go, e.g. `tools/git` or `databases/replication`. Optional: leave it
   empty and Claude chooses when it ingests (see [Topics](#topics)).
-- **Then**: *Just add it*, *Plan parts* (books, doc sets) or *Ingest it now*.
+- **Next**: *Draft notes now*, *Split into parts first* (books, big docs) or *Only save it*.
 
 ### Planning big sources
 
-On a source's page, **Plan parts** has Claude read the table of contents (or the file index of a
+On a source's page, **Split into parts** has Claude read the table of contents (or the file index of a
 doc set) and split the source into parts small enough for one careful ingest each. That is
 usually one chapter or doc section, roughly 3 to 15 concepts. You can give it a goal
-("interview prep", "just the replication chapters"). Each part gets an **Ingest** button and is
-marked *ingested* once you approve its draft.
+("interview prep", "just the replication chapters"). Each part gets a **Draft notes** button and is
+marked *in your notes* once you approve its draft.
 
 ### Ingesting
 
@@ -178,7 +178,7 @@ to move something, ask Claude to revise ("put the Linux material under operating
 A topic you type yourself is used as given. Existing topics are never renamed, even ones older
 than these rules.
 
-"Plan parts" also suggests a topic by the same rules. The Ingest form shows it pre-filled, and you
+"Split into parts" also suggests a topic by the same rules. The Draft notes form shows it pre-filled, and you
 can clear it to let Claude decide at ingest time.
 
 ### Ingesting related sources together
@@ -241,8 +241,8 @@ A source can be removed only while nothing refers to it.
 
 ### Generating
 
-- **Library → Topics** lists each topic's concepts, active questions, questions *ready* (not seen
-  in the last `unseen_days`) and flagged questions, with a **Generate** button.
+- **Library → Topics** lists each topic's concepts, questions *ready* (not seen in the last
+  `unseen_days`) out of all written, and flagged questions, with a **Write questions** button.
 - The quiz card on Study offers **Write N more first** when a quiz would come up short.
 - After approving a draft, if you asked for it.
 
@@ -324,7 +324,7 @@ concepts doesn't apply to them.
   anyway, so you don't have to.
 - After a week or more away you get a "Welcome back" and one normal session, not a backlog count.
 
-Each question shows the same reason above the prompt, e.g. "Why this question: Due yesterday ·
+Each question shows the same reason above the prompt, e.g. "Due yesterday ·
 predicted recall 87%" or "New concept · added 5 days ago from Bash and Cron Notes".
 
 Study accepts a scope and mix in the URL, e.g. `quiz.html?scope=topic:networking/dns`,
@@ -455,9 +455,8 @@ You practise the gap, not the essay.
   about 3 : 2 : 1, within each group (due, new…). It applies to subtopics unless they set their own.
 - **Archive** a topic you know well to stop seeing it. Archived topics are left out of *All
   topics* sessions, due counts and automatic top-ups, and listed under "archived topics".
-  Their history is kept, you can still quiz one by choosing it directly, and **Unarchive** brings
-  it back. A topic whose concepts are all mastered gets a **mastered** tag as a hint.
-- **✓ I know this** on a question (or in the concept panel on Progress) archives just that
+  Their history is kept, you can still quiz one by choosing it directly, and **Bring back** undoes it. A topic whose concepts are all mastered gets a **mastered** tag as a hint.
+- **I know this** on a question (or in the concept panel on Progress) archives just that
   concept, with an Undo. Unarchive it from that panel.
 
 These settings live in `focus.json`.
@@ -499,7 +498,7 @@ rules, if the old grades were harsher.
 other questions and follow-ups on the concept come first.
 
 To grade right away, use **Grade now** (Study or Progress) or **Activity → Grade
-pending answers**.
+waiting answers**.
 
 ### Scheduling
 
@@ -519,21 +518,21 @@ reaches `mastered_stability_days`.
 
 | Panel | Shows |
 | --- | --- |
-| Header | Current and best streak with banked freezes, today's answers against the streak threshold (or the repair target), due today and due now, new concepts started today against the daily limit and how many aren't started, pending reviews (with **Grade now**) |
-| Topics | How much of each topic is interview-ready, solid, rusty, a gap or new, what is due, and how many questions can be asked. Click a topic to see what Claude knows about you there |
-| Recently added | Concepts from sources ingested in the last 30 days, and how many you've started |
+| Top row | Current and best streak with saved freezes, today's answers against the streak threshold (or the repair target), due today and due now, new concepts started today against the daily limit and how many aren't started, answers waiting for a grade (with **Grade now**) |
+| Topics | How much of each topic is interview-ready, solid, rusty, a gap or new, how many concepts you've started, average recall of those, and what is due today. Click a topic to see what Claude knows about you there |
+| Work on these | Lowest average over your last 3 answers, then most lapses (times you forgot it after learning it), each with **Quiz**. Recall isn't used here: it mostly reflects how long ago you studied something |
+| Accuracy | Weekly average score (final grades only), for all topics or one, with a table view |
 | Activity | Heatmap of answers per day for the last 12 months |
-| Accuracy | Weekly average score per topic (final grades only), with a table view |
-| Topic mastery | Per topic: how many concepts you've started, how many are new, learning and mastered, and average recall of the started ones (a topic you've barely started can still show high recall) |
-| Calibration | How often your self-grade matched Claude's, and your accuracy at each confidence level |
-| Struggling concepts | Lowest average over your last 3 answers, then most lapses (times you forgot it after learning it), each with **Quiz**. Recall isn't used here: it mostly reflects how long ago you studied something |
-| Concept graph | Concepts grouped by topic and linked by `related`. Colour is recall, size is attempts, grey is untested. Click a concept for its history and to quiz it with its neighbours |
+| Recently added | Concepts from the last 30 days, and how many you've started, are learning or have mastered |
+| Confidence | Your average score at each confidence level |
+| Self-grading | How your own grades compare with Claude's, per topic |
+| Concept map | Concepts grouped by topic and linked by `related`. Colour is recall, size is attempts, grey is untested. Click a concept for its history and to quiz it with its neighbours |
 
 A day counts toward the streak once you've answered `streak_threshold` questions (local time).
 The page updates itself when grading finishes.
 
-Notes open in a built-in viewer at the right heading. Citations link to their source, and chips
-let you quiz each concept.
+Notes open in a built-in viewer at the right heading. Citations are numbered to match the source
+list under the note, and buttons at the end let you quiz each concept.
 
 ### Streak repair and freezes
 
@@ -542,11 +541,11 @@ Missing a day doesn't have to end a streak:
 - **Repair:** if a day falls short, answer more than the threshold on the next 2 days
   (`streak.repair_window_days`). The extra answers fill in the missed day's shortfall. Say the
   threshold is 10 and you did 3 yesterday: answer 17 today (10 for today, plus the 7 missing) and
-  yesterday counts again. A banner on Study and Progress says how many more you need,
-  and the Today tile shows the repair target.
+  yesterday counts again. A banner on Study says how many more you need, and Today on
+  Progress shows the repair target.
 - **Freezes:** every 7 streak days (`streak.freeze_every`) earns a freeze, up to 2 banked
   (`streak.max_freezes`). A missed day you don't repair in time uses one automatically. The streak
-  continues, though the frozen day doesn't add to it. The Streak tile shows how many you have.
+  continues, though the frozen day doesn't add to it. Progress shows how many you have.
 - Until a missed day's repair window closes, the streak isn't broken, just at risk.
 
 The heatmap outlines repaired days in green, frozen days with a dashed border, and days you can
@@ -559,7 +558,7 @@ either off.
 **Activity** lists every background job (adding sources, planning, ingesting, generating,
 grading) with its status, duration, Claude usage as reported by the CLI, and a log that includes
 which files Claude read. Queued or running jobs can be cancelled. Ingesting and generating run
-one at a time; grading, tutoring, attachments and downloads run alongside, so they don't wait. The page also shows **validation** results.
+one at a time; grading, tutoring, attachments and downloads run alongside, so they don't wait. Select a job to see its details. The page also shows **validation** results (**Health check**).
 
 ### Claude usage and limits
 
@@ -569,7 +568,7 @@ in three ways:
 
 - **When a limit is reached**, the job that hit it is not failed. It goes back in the queue, the
   queue pauses, and everything resumes on its own when the limit resets. The top bar shows
-  "⏸ Claude limit reached · resumes 3:40 PM" meanwhile. Quizzing still works: answers are
+  "Claude limit reached, resumes 3:40 PM" meanwhile. Quizzing still works: answers are
   saved and graded after the reset.
 - **When you are near a limit**, automatic question top-ups are skipped so what remains goes to
   grading (`automation.save_quota`). Grading, and anything you start yourself, still runs.
@@ -781,7 +780,7 @@ DNS/TLS knowledge base in `app/test/sample-kb/`, so they are unaffected.
 | "Claude limit reached" in the top bar | Your plan's usage limit is used up. Queued work continues automatically at the reset time shown; nothing needs doing |
 | "Lost contact with claude-runner" | Check that its container is up (`docker compose ps`, `/healthz`) and on the `claude-kb` network, then run the job again |
 | Port in use | Another server is running, or use `--port` |
-| "N problems in the knowledge base" banner | Activity → Validation lists them. Invalid questions and events are skipped until fixed |
+| "N problems in your notes or questions" banner | Activity → Health check lists them. Invalid questions and events are skipped until fixed |
 | A draft has problems | Ask Claude to revise it (you can describe the fix), or discard it |
 | PDF ingest is slow or misses pages | Install `pdftotext` and re-add the PDF. Scanned PDFs without a text layer need OCR first |
 | YouTube "no English captions" | Paste the transcript into the YouTube tab instead |

@@ -8,10 +8,10 @@ import { api, on, onKbChange } from './api.js';
 
 const PAGES = {
   'quiz.html': ['Study', () => import('./quiz.js'), 'narrow'],
-  'dashboard.html': ['Progress', () => import('./dashboard.js'), 'viz'],
+  'dashboard.html': ['Progress', () => import('./dashboard.js'), ''],
   'library.html': ['Library', () => import('./library.js'), ''],
   'activity.html': ['Activity', () => import('./activity.js'), ''],
-  'settings.html': ['Settings', () => import('./settings.js'), 'narrow'],
+  'settings.html': ['Settings', () => import('./settings.js'), 'side'],
   'note.html': ['Note', () => import('./note.js'), 'narrow'],
 };
 const pageOf = url => { const p = url.pathname.slice(1) || 'quiz.html'; return url.origin === location.origin && Object.hasOwn(PAGES, p) ? p : null; };

@@ -1,7 +1,7 @@
 // Attachments on the Study page: files, links or pasted text that Claude reads into notes and
 // questions, and the cards that follow them until they are ready to study.
 import { api, upload } from './api.js';
-import { escapeHtml as h, action, toast, plural, localGet, localSet } from './common.js';
+import { icon, escapeHtml as h, action, toast, plural, localGet, localSet } from './common.js';
 
 const URL_RE = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)]/g;
 const LONG_PASTE = 1500; // characters: longer pastes become an attachment
@@ -14,14 +14,14 @@ export function attachInput(form) {
   const box = form.querySelector('#attached'), text = form.querySelector('#ask-text'), file = form.querySelector('#ask-file');
   const draw = () => {
     box.classList.toggle('hidden', !items.length);
-    box.innerHTML = items.length ? `${items.map((x, i) => `<span class="chip">${h(x.name)} <button type="button" class="link" data-drop="${i}" aria-label="Remove ${h(x.name)}">✕</button></span>`).join(' ')}
-      <label class="small"><input type="checkbox" id="ask-once"${once ? ' checked' : ''}> Just this once, keep it out of daily review</label>` : '';
+    box.innerHTML = items.length ? `${items.map((x, i) => `<span class="chip">${h(x.name)} <button type="button" class="link" data-drop="${i}" aria-label="Remove ${h(x.name)}">${icon('x')}</button></span>`).join(' ')}
+      <label class="small check"><input type="checkbox" id="ask-once"${once ? ' checked' : ''}> Just this once, keep it out of daily review</label>` : '';
     form.querySelector('#ask-go').textContent = items.length ? 'Read and quiz me' : 'Plan a quiz';
   };
   let once = false;
   const add = x => { if (items.length >= 5) return toast('At most 5 attachments at once.', 'bad'); items.push(x); draw(); };
   box.addEventListener('change', e => { if (e.target.id === 'ask-once') once = e.target.checked; });
-  box.addEventListener('click', e => { const i = e.target.dataset.drop; if (i != null) { items.splice(Number(i), 1); draw(); text.focus(); } });
+  box.addEventListener('click', e => { const i = e.target.closest('[data-drop]')?.dataset.drop; if (i != null) { items.splice(Number(i), 1); draw(); text.focus(); } });
   form.querySelector('#ask-attach').addEventListener('click', () => file.click());
   file.addEventListener('change', () => { for (const f of file.files) add({ name: f.name, file: f }); file.value = ''; });
   text.addEventListener('paste', e => {
@@ -84,7 +84,7 @@ export async function showAttachments(box, { onQuiz, size, mine }) {
     const j = a.study ?? a.fetch, r = a.study?.result;
     let body;
     if (!j) return '';
-    if (busy(j) || (!a.study && j.status === 'done')) body = `<span class="spinner inline"></span> ${h(a.study ? 'Reading it and writing questions. This takes a few minutes; start something below meanwhile.' : 'Fetching it…')}${j.progress?.startsWith('Waiting') ? ` ${h(j.progress)}.` : ''}`;
+    if (busy(j) || (!a.study && j.status === 'done')) body = `<span class="spinner"></span> ${h(a.study ? 'Reading it and writing questions. This takes a few minutes; start something below meanwhile.' : 'Fetching it…')}${j.progress?.startsWith('Waiting') ? ` ${h(j.progress)}.` : ''}`;
     else if (j.status !== 'done') body = `${j.status === 'cancelled' ? 'Cancelled.' : `That didn't work: ${h(j.error)}`} <button class="small" data-act="close">Dismiss</button>`;
     else if (!r.approved) body = `<p>Claude's notes are ready, but something looks off, so they aren't added yet:</p><ul class="small">${r.check.map(c => `<li>${h(c)}</li>`).join('')}</ul>
       <div class="row">${r.errors ? '' : '<button class="primary small" data-act="approve">Use them anyway</button>'}<a class="btn small" href="library.html?draft=${encodeURIComponent(r.draft_id)}">Read them first</a><button class="ghost small" data-act="close">Dismiss</button></div>`;
@@ -92,7 +92,7 @@ export async function showAttachments(box, { onQuiz, size, mine }) {
       ${busy(a.rest) ? 'Claude is still reading the rest.' : a.rest?.result?.approved ? `Then ${plural(a.rest.result.new_concepts, 'more concept')} from the rest.` : a.rest?.result ? `<a href="library.html?draft=${encodeURIComponent(a.rest.result.draft_id)}">The rest needs a look.</a>` : ''}
       <div class="row"><button class="small" data-act="quiz">Quiz me on it</button><a class="btn small" href="library.html?source=${encodeURIComponent(r.source_ids[0])}">See the notes</a>${r.new_concepts ? '<button class="ghost small" data-act="undo">Undo</button>' : ''}<button class="ghost small" data-act="close">Dismiss</button></div>`;
     const name = r?.title ?? a.fetch?.params.items.map(x => x.upload?.name ?? x.url ?? 'Pasted text').join(', ') ?? j.title;
-    return `<section class="card attachment" data-id="${h(a.id)}"><b>${h(name)}</b><div>${body}</div></section>`;
+    return `<section class="card attachment" data-id="${h(a.id)}"><h2>${h(name)}</h2><div class="small">${body}</div></section>`;
   }).join('');
   for (const a of list) {
     const card = box.querySelector(`[data-id="${CSS.escape(a.id)}"]`);

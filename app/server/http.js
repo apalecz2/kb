@@ -79,11 +79,11 @@ function tokenOk(req, token) {
 
 function loginPage(error = '') {
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in</title>
-<link rel="stylesheet" href="/style.css"><main class="narrow"><div class="card" style="max-width:420px;margin:12vh auto">
-<h1>Study KB</h1><p class="muted">Enter the access token printed when the server started.</p>
+<link rel="stylesheet" href="/style.css"><main class="narrow"><div class="card" style="width:min(420px,100%);margin:12vh auto">
+<h1>Study KB</h1><p class="muted mt">Enter the access token printed when the server started.</p>
 ${error ? `<p class="banner bad">${error}</p>` : ''}
-<form method="post" action="/login"><input type="password" name="token" autocomplete="current-password" style="width:100%" autofocus>
-<p style="margin-top:12px"><button class="primary">Sign in</button></p></form></div></main>`;
+<form method="post" action="/login"><input type="password" name="token" autocomplete="current-password" aria-label="Access token" class="wide" autofocus>
+<p class="flush mt"><button class="primary">Sign in</button></p></form></div></main>`;
 }
 
 async function serveStatic(req, res, pathname) {

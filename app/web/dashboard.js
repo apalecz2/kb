@@ -1,4 +1,4 @@
-import { issuesBanner, escapeHtml as h, pct, noteHref, action, toast, activeJobs, dayName, streakRepairBanner, relativeDay, plural } from './common.js';
+import { icon, pageHead, topicName, topicArea, issuesBanner, escapeHtml as h, pct, noteHref, action, toast, activeJobs, dayName, relativeDay, plural } from './common.js';
 import { api } from './api.js';
 import { addDays, isoWeek, daysBetween, dayCount, dayOf } from '/core/util.js';
 import { conceptIndex } from '/core/schema.js';
@@ -6,7 +6,7 @@ import { renderMarkdown } from '/core/markdown.js';
 import { forceGraph } from './graphview.js';
 
 const tip = Object.assign(document.createElement('div'), { id: 'tooltip', className: 'hidden' });
-let kb, app;
+let kb, app, openTopic = null; // the topic whose detail row is open, kept across re-renders
 
 /** Chart.js is only needed here, so it loads on the first visit. */
 let chartLib = null;
@@ -39,77 +39,76 @@ export async function mount(el, { on, onKbChange, signal }) {
   };
 }
 
-const css = name => getComputedStyle(app).getPropertyValue(name).trim();
+/** A theme colour as rgb() for the canvas charts: the variables are light-dark() pairs, which a canvas can't read. */
+const css = name => { tip.style.outlineColor = `var(${name})`; return getComputedStyle(tip).outlineColor; };
 const qs = s => app.querySelector(s);
 const charts = [];
 
 function render() {
   charts.splice(0).forEach(c => c.destroy());
   const s = kb.stats;
+  const perDay = kb.config.session?.new_per_day ?? 20, { streak } = s;
+  const repair = streak.repair?.more_today > 0 && streak.current ? streak.repair : null;
   app.innerHTML = `
+    ${pageHead('Progress', 'How ready you are, topic by topic, and what to work on next.', '<a class="btn primary" href="quiz.html?scope=all">Start daily review</a>')}
     ${issuesBanner(kb.errors)}
-    ${streakRepairBanner(s.streak)}
-    <div class="tiles">
-      <div class="tile"><div class="label">Streak</div><div class="value">${s.streak.current} day${s.streak.current === 1 ? '' : 's'}</div>
-        <div class="sub">Best ${s.streak.best}${s.streak.freezes ? ` · <span title="A freeze covers a missed day automatically. You earn one every ${kb.config.streak?.freeze_every ?? 7} streak days.">❄ ${s.streak.freezes} freeze${s.streak.freezes === 1 ? '' : 's'}</span>` : ''}</div></div>
-      <div class="tile"><div class="label">Today</div><div class="value">${s.streak.today_count} <span class="muted" style="font-size:1rem;font-weight:400">/ ${s.streak.threshold}</span></div>
-        <div class="meter" role="meter" aria-valuemin="0" aria-valuemax="${s.streak.threshold}" aria-valuenow="${s.streak.today_count}"><div style="width:${Math.min(100, (s.streak.today_count / s.streak.threshold) * 100)}%"></div></div>
-        <div class="sub" style="margin-top:4px">${s.streak.repair && s.streak.repair.more_today > 0
-          ? `<span style="color:var(--warn)">🔧 ${s.streak.repair.more_today} more to repair ${dayName(s.streak.repair.day)}</span>`
-          : s.streak.today_met ? '✓ Streak day done' : `${s.streak.threshold - s.streak.today_count} more to keep the streak`}</div></div>
-      <div class="tile"><div class="label">Due today</div><div class="value">${s.totals.due_today}</div>
-        <div class="sub">${s.totals.due_now} due now · <a href="quiz.html?scope=all">quiz</a></div></div>
-      <div class="tile"><div class="label">New concepts today</div><div class="value">${s.totals.new_today ?? 0}${kb.config.session?.new_per_day ?? 20 ? ` <span class="muted" style="font-size:1rem;font-weight:400">/ ${kb.config.session?.new_per_day ?? 20}</span>` : ''}</div>
-        <div class="sub" title="Concepts you haven't answered a question on yet (archived ones excluded)">${s.totals.not_started ?? 0} not started · <a href="quiz.html?scope=all&mix=new">learn new</a></div></div>
-      <div class="tile"><div class="label">Pending reviews</div><div class="value">${s.totals.pending}</div>
+    <section class="card stats" aria-label="Today">
+      <div class="stat"><div class="label">Streak</div><div class="value">${plural(streak.current, 'day')}</div>
+        <div class="sub">Best ${streak.best}${streak.freezes ? ` · <span title="A freeze covers a missed day automatically. You earn one every ${kb.config.streak?.freeze_every ?? 7} streak days.">${plural(streak.freezes, 'freeze')} saved</span>` : ''}</div></div>
+      <div class="stat"><div class="label">Today</div><div class="value">${streak.today_count} <span>of ${streak.threshold}</span></div>
+        <div class="meter" role="meter" aria-label="Today's answers" aria-valuemin="0" aria-valuemax="${streak.threshold}" aria-valuenow="${Math.min(streak.today_count, streak.threshold)}"><div style="width:${Math.min(100, (streak.today_count / streak.threshold) * 100)}%"></div></div>
+        <div class="sub">${repair ? `<span class="t-warn">${repair.more_today} more repairs ${dayName(repair.day)}</span>`
+          : streak.today_met ? '<span class="t-good">Streak day done</span>' : `${streak.threshold - streak.today_count} more for a streak day`}</div></div>
+      <div class="stat"><div class="label">Due today</div><div class="value">${s.totals.due_today}</div>
+        <div class="sub">${s.totals.due_now} due now</div></div>
+      <div class="stat"><div class="label">New today</div><div class="value">${s.totals.new_today ?? 0}${perDay ? ` <span>of ${perDay}</span>` : ''}</div>
+        <div class="sub"><a href="quiz.html?scope=all&mix=new" title="Concepts you haven't answered a question on yet">${s.totals.not_started ?? 0} not started</a></div></div>
+      <div class="stat"><div class="label">Waiting for a grade</div><div class="value">${s.totals.pending}</div>
         <div class="sub" id="pending-sub"></div></div>
+    </section>
+
+    <section class="card"><div class="card-head"><div><h2>Topics</h2><p>Select a topic to see what Claude knows about you there.</p></div>
+      <div class="key-list">${LABELS.map(([k, t]) => `<span><i class="r-${k}"></i>${t}</span>`).join('')}</div></div>${topicsTable()}</section>
+
+    <div class="grid2">
+      <section class="card"><div class="card-head"><div><h2>Work on these</h2><p>Lowest average over your last 3 answers.</p></div></div><div id="weakest"></div></section>
+      <section class="card"><div class="card-head"><div><h2>Accuracy</h2><p>Average score per week, final grades only.</p></div>
+        <select class="small" id="acc-topic" aria-label="Topic"></select></div>
+        <div class="chart-box"><canvas id="acc-chart" role="img" aria-label="Weekly accuracy; the same numbers are in the table below"></canvas></div>
+        <details class="fold plain"><summary>Show as table</summary><div id="acc-table"></div></details></section>
     </div>
 
-    <section class="card"><h2>Topics</h2><p class="desc">${LABELS.map(([k, t]) => `<span class="ready-key"><i class="r-${k}"></i>${t}</span>`).join('')}</p>${dueTable()}<div id="learner"></div></section>
-    ${recentCard()}
-
-    <section class="card"><h2>Activity</h2><p class="desc">Answers and fixed misses per day, last 12 months</p>
+    <section class="card"><div class="card-head"><div><h2>Activity</h2><p>Answers and fixed misses per day over the last 12 months.</p></div></div>
       <div class="heatmap" id="heatmap"></div></section>
 
-    <div class="grid2">
-      <section class="card"><h2>Accuracy</h2><p class="desc" id="acc-desc">Weekly average score per topic, final grades only</p>
-        <div class="chart-box"><canvas id="acc-chart" aria-label="Weekly accuracy by topic"></canvas></div>
-        <details class="table-view"><summary>Show as table</summary><div id="acc-table"></div></details></section>
-      <section class="card"><h2>Topic mastery</h2><p class="desc">How much of each topic you've started, and how much is learning or mastered (stability ≥ ${kb.config.mastered_stability_days ?? 21} days). Recall is the average predicted recall of started concepts only, so read it with Started.</p>
-        <div id="mastery"></div></section>
-    </div>
+    ${recentCard()}
 
     <div class="grid2">
-      <section class="card"><h2>Calibration</h2><p class="desc">How often your self-grade matched Claude's, by topic</p>
-        <div id="agreement"></div>
-        <p class="desc" style="margin:16px 0 6px">Average score at each confidence level</p>
-        <div class="chart-box" style="height:170px"><canvas id="conf-chart" aria-label="Accuracy by confidence"></canvas></div></section>
-      <section class="card"><h2>Struggling concepts</h2><p class="desc">Lowest average over your last 3 answers, then most forgotten. Unlike recall, this doesn't just mean you studied it a while ago.</p>
-        <div id="weakest"></div></section>
+      <section class="card"><div class="card-head"><div><h2>Confidence</h2><p>Average score at each confidence level. Certain should be close to 100%.</p></div></div>
+        <div class="chart-box" style="height:170px"><canvas id="conf-chart" role="img" aria-label="Average score by confidence"></canvas></div></section>
+      <section class="card"><div class="card-head"><div><h2>Self-grading</h2><p>How your own grades compare with Claude's on written answers.</p></div></div>
+        <div id="agreement"></div></section>
     </div>
 
-    <section class="card" id="graph-card" style="margin-top:16px"><h2>Concept graph</h2>
-      <p class="desc">Colour is recall, size is attempts, grey is untested, shaded areas are topics.
-        <span style="margin-left:8px;white-space:nowrap">low <span class="recall-scale" id="recall-scale"></span> high</span>
-        <span class="key" style="margin-left:10px"><i style="background:var(--untested)"></i>untested</span></p>
+    <section class="card" id="graph-card"><div class="card-head"><div><h2>Concept map</h2><p>How your concepts connect. Bigger means more answers; select one for its history.</p></div>
+        <div class="key-list"><span>Recall: low <span class="recall-scale" id="recall-scale"></span> high</span><span><i style="background:var(--untested)"></i>not started</span></div></div>
       <div class="graph-tools">
-        <input type="search" id="g-search" list="g-hits" placeholder="Find a concept…" aria-label="Find a concept">
+        <input type="search" id="g-search" list="g-hits" placeholder="Find a concept" aria-label="Find a concept">
         <datalist id="g-hits"></datalist>
         <span class="spacer"></span>
-        <button class="small" id="g-out" title="Zoom out (−)" aria-label="Zoom out">−</button>
-        <button class="small" id="g-in" title="Zoom in (+)" aria-label="Zoom in">+</button>
-        <button class="small" id="g-fit" title="Fit everything in view (0, or double-click the background)">Fit</button>
-        <button class="small" id="g-shake" title="Let the layout settle again">Re-settle</button>
+        <button class="small ghost" id="g-out" title="Zoom out" aria-label="Zoom out">${icon('minus')}</button>
+        <button class="small ghost" id="g-in" title="Zoom in" aria-label="Zoom in">${icon('plus')}</button>
+        <button class="small ghost" id="g-fit" title="Fit everything in view (or double-click the background)">Fit</button>
+        <button class="small ghost" id="g-shake" title="Let the layout settle again">Re-arrange</button>
         <button class="small" id="g-full" aria-pressed="false">Full screen</button>
       </div>
-      <div class="graph-wrap"><div id="graph"></div><div id="node-panel" class="muted">Select a concept.</div></div>
-      <p class="small muted" style="margin:8px 0 0">Scroll or pinch to zoom · drag the background to pan · drag a concept to move it · click a concept for its history · double-click to centre</p></section>`;
+      <div class="graph-wrap"><div id="graph"></div><div id="node-panel"><span class="muted">Select a concept to see how you're doing on it.</span></div></div></section>`;
 
-  app.querySelectorAll('[data-learner]').forEach(b => action(b, () => showLearner(b.dataset.learner)));
+  app.querySelectorAll('[data-learner]').forEach(b => action(b, () => showLearner(b)));
+  if (openTopic) { const b = qs(`[data-learner="${CSS.escape(openTopic)}"]`); if (b) showLearner(b).catch(() => {}); }
   pendingTile();
   heatmap();
   accuracy();
-  mastery();
   calibration();
   weakest();
   graph();
@@ -132,40 +131,43 @@ function recentCard() {
   }
   const rows = [...groups.values()].sort((a, b) => b.added.localeCompare(a.added));
   if (!rows.length) return '';
-  return `<section class="card"><h2>Recently added</h2>
-    <p class="desc small muted">Concepts from sources ingested in the last 30 days, and how many you've started.</p>
-    <div class="table-scroll"><table class="plain fit"><thead><tr><th>Source</th><th>Added</th><th class="num">Not started</th><th class="num">Learning</th><th class="num">Mastered</th><th></th></tr></thead><tbody>
-    ${rows.map(g => `<tr><td>${h(g.from.map(sourceTitle).join(' + ') || 'Hand-written')}</td><td class="nowrap small">${h(relativeDay(g.added, kb.stats.today))}</td>
-      <td class="num">${g.new ? `<b>${g.new}</b>` : 0}</td><td class="num">${g.learning}</td><td class="num">${g.mastered}</td>
-      <td class="num">${g.new && g.source ? `<a href="quiz.html?scope=${encodeURIComponent('source:' + g.source)}&mix=new">learn</a>` : ''}</td></tr>`).join('')}
+  return `<section class="card"><div class="card-head"><div><h2>Recently added</h2><p>Material from the last 30 days, and how much of it you've started.</p></div></div>
+    <div class="table-scroll"><table class="plain rows"><thead><tr><th>Source</th><th class="opt">Added</th><th class="num">Not started</th><th class="num opt">Learning</th><th class="num opt">Mastered</th><th></th></tr></thead><tbody>
+    ${rows.map(g => `<tr><td>${h(g.from.map(sourceTitle).join(' + ') || 'Hand-written')}</td><td class="nowrap muted opt">${h(relativeDay(g.added, kb.stats.today))}</td>
+      <td class="num">${g.new ? `<b>${g.new}</b>` : 0}</td><td class="num opt">${g.learning}</td><td class="num opt">${g.mastered}</td>
+      <td class="num">${g.new && g.source ? `<a href="quiz.html?scope=${encodeURIComponent('source:' + g.source)}&mix=new" class="btn small">Learn</a>` : ''}</td></tr>`).join('')}
     </tbody></table></div></section>`;
 }
 
 // Readiness, best first (core/replay.js `label`).
-const LABELS = [['ready', 'interview-ready'], ['solid', 'solid'], ['rusty', 'rusty'], ['gap', 'gap'], ['new', 'new']];
+const LABELS = [['ready', 'Interview-ready'], ['solid', 'Solid'], ['rusty', 'Rusty'], ['gap', 'Gap'], ['new', 'New']];
 
 function readyBar(labels) {
   const parts = LABELS.filter(([k]) => labels?.[k]);
-  const text = parts.map(([k, t]) => `${labels[k]} ${t}`).join(', ');
+  const text = parts.map(([k, t]) => `${labels[k]} ${t.toLowerCase()}`).join(', ');
   return `<div class="ready-bar" role="img" aria-label="${text}" title="${text}">${parts.map(([k]) => `<i class="r-${k}" style="flex:${labels[k]}"></i>`).join('')}</div>`;
 }
 
-/** The file Claude reads about this topic, so you can check what it believes about you. */
-async function showLearner(topic) {
+/** The file Claude reads about this topic, under its row, so you can check what it believes about you. */
+async function showLearner(button) {
+  const topic = button.dataset.learner, wasOpen = button.getAttribute('aria-expanded') === 'true';
+  app.querySelectorAll('.topics tr.detail').forEach(r => r.remove());
+  app.querySelectorAll('[data-learner]').forEach(b => b.setAttribute('aria-expanded', 'false'));
+  openTopic = wasOpen ? null : topic;
+  if (wasOpen) return;
   const { text } = await api.learner(topic);
-  const box = qs('#learner');
-  box.innerHTML = `<div class="row"><h3>What Claude knows about you here</h3><span class="spacer"></span><button class="ghost small" id="learner-close">Close</button></div>
-    <div class="learner-file small">${renderMarkdown(text).html}</div>`;
-  box.querySelector('#learner-close').addEventListener('click', () => { box.innerHTML = ''; });
-  box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  if (openTopic !== topic || !button.isConnected) return; // another topic was opened meanwhile
+  button.setAttribute('aria-expanded', 'true');
+  button.closest('tr').insertAdjacentHTML('afterend', `<tr class="detail"><td colspan="6"><div class="panel learner-file prose small">${renderMarkdown(text).html}</div></td></tr>`);
 }
 
-function dueTable() {
-  const rows = Object.entries(kb.stats.topics).filter(([, s]) => !s.archived).sort(([a], [b]) => a.localeCompare(b));
-  if (!rows.length) return '<p class="muted">Nothing to quiz yet.</p>';
-  return `<div class="table-scroll"><table class="plain"><thead><tr><th>Topic</th><th>Readiness</th><th class="num">Due today</th><th class="num" title="Questions that can be asked now">Questions</th><th></th></tr></thead><tbody>
-    ${rows.map(([t, s]) => `<tr><td><button class="link" data-learner="${h(t)}" title="What Claude knows about you here">${h(t)}</button>${s.priority !== 'normal' ? ` <span class="chip">${h(s.priority)}</span>` : ''}</td><td>${readyBar(s.labels)}</td><td class="num">${s.due_today}</td>
-      <td class="num">${kb.supply[t]?.ready ?? 0}</td><td class="num"><a href="quiz.html?scope=${encodeURIComponent('topic:' + t)}">quiz</a></td></tr>`).join('')}
+function topicsTable() {
+  const rows = Object.entries(kb.stats.topics).sort(([a, x], [b, y]) => !!x.archived - !!y.archived || a.localeCompare(b));
+  if (!rows.length) return '<p class="empty">Nothing here yet. <a href="library.html">Add a source</a> to get your first topic.</p>';
+  return `<div class="table-scroll"><table class="plain rows topics"><thead><tr><th>Topic</th><th>Readiness</th><th class="num opt" title="Concepts you've answered at least one question on">Started</th><th class="num opt" title="Average predicted recall of the concepts you've started">Recall</th><th class="num opt">Due today</th><th></th></tr></thead><tbody>
+    ${rows.map(([t, s]) => `<tr class="${s.archived ? 'muted' : ''}"><td><button class="link" data-learner="${h(t)}" aria-expanded="false">${h(topicName(t))}</button><span class="sub">${h(topicArea(t))}</span>${s.archived ? ' <span class="chip">archived</span>' : s.priority !== 'normal' ? ` <span class="chip">${h(s.priority)} priority</span>` : ''}</td>
+      <td>${readyBar(s.labels)}</td><td class="num opt">${s.started ?? s.concepts - s.new} <span class="muted">of ${s.concepts}</span></td><td class="num opt">${pct(s.recall_avg)}</td><td class="num opt">${s.due_today || '<span class="muted">0</span>'}</td>
+      <td class="num"><a class="btn small" href="quiz.html?scope=${encodeURIComponent('topic:' + t)}" aria-label="Quiz ${h(topicName(t))}">Quiz</a></td></tr>`).join('')}
   </tbody></table></div>`;
 }
 
@@ -174,10 +176,10 @@ function pendingTile() {
   if (!el) return;
   const grading = activeJobs().some(j => j.kind === 'review') || kb.jobs.some(j => j.kind === 'review');
   if (!kb.stats.totals.pending) { el.textContent = 'All graded'; return; }
-  el.innerHTML = grading ? '<span class="spinner" style="display:inline-block;vertical-align:middle"></span> Claude is grading…'
-    : '<button class="ghost small" id="grade-now" style="padding:0">Grade now</button>';
+  el.innerHTML = grading ? '<span class="spinner"></span> Claude is grading…'
+    : '<button class="link" id="grade-now">Grade now</button>';
   const b = el.querySelector('#grade-now');
-  if (b) action(b, async () => { await api.review(); toast('Grading started.'); el.innerHTML = '<span class="spinner" style="display:inline-block;vertical-align:middle"></span> Claude is grading…'; });
+  if (b) action(b, async () => { await api.review(); toast('Grading started.'); el.innerHTML = '<span class="spinner"></span> Claude is grading…'; });
 }
 
 // ------------------------------------------------------------ tooltip
@@ -220,11 +222,10 @@ function heatmap() {
     }
   }
   const labels = ['Mon', '', 'Wed', '', 'Fri', '', ''].map((l, r) => l ? `<text x="0" y="${r * step + 25}" font-size="10" fill="var(--muted)">${l}</text>` : '').join('');
-  const width = 53 * step + 28 + 24;
-  qs('#heatmap').innerHTML = `<svg width="${width}" height="${7 * step + 16}" role="img" aria-label="Activity heatmap">${months}${labels}${rects}</svg>
-    <div class="heat-legend">0 <i style="background:var(--empty)"></i><i style="background:${seq(0)}"></i><i style="background:${seq(1)}"></i>
-      <i style="background:${seq(3)}"></i><i style="background:${seq(5)}"></i> ${th * 2}+ <span style="margin-left:8px">streak day = ${th}+</span>
-      <span style="margin-left:10px"><i style="border:1.5px solid var(--good)"></i> repaired <i style="border:1.5px dashed var(--s1)"></i> freeze <i style="border:1.5px solid var(--warn)"></i> repairable</span></div>`;
+  qs('#heatmap').innerHTML = `<svg viewBox="0 0 ${53 * step + 26} ${7 * step + 16}" role="img" aria-label="Activity heatmap">${months}${labels}${rects}</svg>
+    <div class="heat-legend"><span>0 <i style="background:var(--empty)"></i><i style="background:${seq(0)}"></i><i style="background:${seq(1)}"></i><i style="background:${seq(3)}"></i><i style="background:${seq(5)}"></i> ${th * 2}+</span>
+      <span>${th} makes a streak day</span><span class="spacer"></span>
+      <span><i style="border:1.5px solid var(--good)"></i> repaired</span><span><i style="border:1.5px dashed var(--s1)"></i> freeze used</span><span><i style="border:1.5px solid var(--warn)"></i> can still be repaired</span></div>`;
   const svg = qs('#heatmap svg');
   svg.addEventListener('mousemove', e => {
     const r = e.target.closest('rect');
@@ -241,82 +242,49 @@ function heatmap() {
 
 function chartDefaults() {
   Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
-  Chart.defaults.color = css('--muted') || getComputedStyle(document.body).getPropertyValue('--muted');
-  Chart.defaults.borderColor = css('--grid');
+  Chart.defaults.color = css('--muted');
+  Chart.defaults.borderColor = css('--line');
 }
 
+let accTopic = ''; // '' is every topic together
+
+/** One line: all topics, or the one chosen. Eight lines at once told nobody anything. */
 function accuracy() {
   chartDefaults();
-  const acc = kb.stats.accuracy;
-  const allTopics = [...new Set(kb.concepts.map(c => c.topic))].sort();
-  let groups = Object.fromEntries(allTopics.map(t => [t, [t]]));
-  const withData = allTopics.filter(t => acc[t]);
-  if (withData.length > 8) {
-    // Too many series to tell apart: fold into top-level areas.
-    groups = {};
-    for (const t of allTopics) (groups[t.split('/')[0]] ??= []).push(t);
-    qs('#acc-desc').textContent = 'Weekly average score per area (topics grouped by first path segment), final grades only';
-  }
-  const series = Object.keys(groups).sort();
-  // Last 16 weeks.
-  const weeks = [];
-  for (let i = 15; i >= 0; i--) weeks.push(isoWeek(addDays(kb.stats.today, -7 * i)));
-  const uniqWeeks = [...new Set(weeks)];
-  const value = (name, w) => {
-    let n = 0, sum = 0;
-    for (const t of groups[name]) { const x = acc[t]?.[w]; if (x) { n += x.n; sum += x.score_sum; } }
-    return n ? { y: sum / n, n } : null;
-  };
-  const shown = series.filter(s => uniqWeeks.some(w => value(s, w))).slice(0, 8);
-  const ctx = qs('#acc-chart');
-  if (!shown.length) { ctx.parentElement.innerHTML = '<p class="muted">No graded attempts in the last 16 weeks.</p>'; qs('#acc-table').innerHTML = ''; return; }
-  // Colour follows the entity: slot by position in the full sorted series list.
-  const color = s => css(`--s${(series.indexOf(s) % 8) + 1}`);
-  const data = {
-    labels: uniqWeeks.map(w => w.replace(/^\d{4}-/, '')),
-    datasets: shown.map(s => ({
-      label: s, data: uniqWeeks.map(w => value(s, w)?.y ?? null),
-      counts: uniqWeeks.map(w => value(s, w)?.n ?? 0),
-      borderColor: color(s), backgroundColor: color(s), borderWidth: 2, pointRadius: 4, pointHoverRadius: 6,
-      pointBorderColor: css('--surface') || '#fff', pointBorderWidth: 2, spanGaps: false, tension: 0,
-    })),
-  };
-  charts.push(new Chart(ctx, {
-    type: 'line', data,
-    options: {
-      maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
-      scales: {
-        y: { min: 0, max: 1, ticks: { callback: v => `${Math.round(v * 100)}%`, stepSize: 0.25 }, grid: { color: css('--grid') }, border: { display: false } },
-        x: { grid: { display: false }, border: { color: css('--axis') } },
+  const acc = kb.stats.accuracy, withData = Object.keys(acc).sort(), select = qs('#acc-topic');
+  if (!withData.includes(accTopic)) accTopic = '';
+  select.innerHTML = `<option value="">All topics</option>${withData.map(t => `<option value="${h(t)}"${t === accTopic ? ' selected' : ''}>${h(topicName(t))}</option>`).join('')}`;
+  const weeks = [...new Set(Array.from({ length: 16 }, (_, i) => isoWeek(addDays(kb.stats.today, -7 * (15 - i)))))];
+  const label = w => `Week ${Number(w.split('-W')[1])}`;
+  const box = qs('#acc-chart').parentElement;
+  let chart = null;
+  const draw = () => {
+    const values = weeks.map(w => {
+      const x = (accTopic ? [accTopic] : withData).map(t => acc[t][w]).filter(Boolean);
+      const n = x.reduce((a, v) => a + v.n, 0);
+      return n ? { y: x.reduce((a, v) => a + v.score_sum, 0) / n, n } : null;
+    });
+    if (chart) { charts.splice(charts.indexOf(chart), 1); chart.destroy(); }
+    box.innerHTML = '<canvas id="acc-chart" role="img" aria-label="Weekly accuracy; the same numbers are in the table below"></canvas>';
+    chart = null;
+    qs('#acc-table').innerHTML = `<table class="plain small"><thead><tr><th>Week</th><th class="num">Score</th><th class="num">Answers</th></tr></thead><tbody>
+      ${weeks.map((w, i) => (values[i] ? `<tr><td>${label(w)}</td><td class="num">${pct(values[i].y)}</td><td class="num">${values[i].n}</td></tr>` : '')).join('')}</tbody></table>`;
+    if (!values.some(Boolean)) { box.innerHTML = '<p class="empty">No graded answers in the last 16 weeks.</p>'; return; }
+    charts.push(chart = new Chart(qs('#acc-chart'), {
+      type: 'line',
+      data: { labels: weeks.map(label), datasets: [{ data: values.map(v => v?.y ?? null), borderColor: css('--s1'), backgroundColor: css('--s1'), borderWidth: 2, pointRadius: 4, pointHoverRadius: 6, pointBorderColor: css('--surface'), pointBorderWidth: 2, spanGaps: true }] },
+      options: {
+        maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+        scales: {
+          y: { min: 0, max: 1, ticks: { callback: v => `${Math.round(v * 100)}%`, stepSize: 0.25 }, grid: { color: css('--line') }, border: { display: false } },
+          x: { grid: { display: false }, border: { color: css('--line-strong') }, ticks: { maxRotation: 0, autoSkipPadding: 16 } },
+        },
+        plugins: { legend: { display: false }, tooltip: { displayColors: false, callbacks: { label: c => `${pct(c.raw)} over ${plural(values[c.dataIndex].n, 'answer')}` } } },
       },
-      plugins: {
-        legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8, boxHeight: 8 } },
-        tooltip: { callbacks: { label: c => c.raw == null ? null : ` ${c.dataset.label}: ${pct(c.raw)} (${c.dataset.counts[c.dataIndex]})` } },
-      },
-    },
-  }));
-  qs('#acc-table').innerHTML = `<div class="table-scroll"><table class="plain small"><thead><tr><th>Week</th>${shown.map(s => `<th class="num">${h(s)}</th>`).join('')}</tr></thead><tbody>
-    ${uniqWeeks.map(w => `<tr><td>${w}</td>${shown.map(s => { const v = value(s, w); return `<td class="num">${v ? `${pct(v.y)} <span class="muted">(${v.n})</span>` : '–'}</td>`; }).join('')}</tr>`).join('')}
-  </tbody></table></div>`;
-}
-
-// ------------------------------------------------------------ mastery
-
-function mastery() {
-  const rows = Object.entries(kb.stats.topics).sort(([a], [b]) => a.localeCompare(b));
-  if (!rows.length) { qs('#mastery').innerHTML = '<p class="muted">No concepts yet.</p>'; return; }
-  const col = { new: 'var(--empty)', learning: 'var(--seq-1)', mastered: 'var(--seq-4)' };
-  qs('#mastery').innerHTML = `
-    <div style="margin-bottom:8px"><span class="key"><i style="background:${col.new};border:1px solid var(--axis)"></i>new</span>
-      <span class="key"><i style="background:${col.learning}"></i>learning</span><span class="key"><i style="background:${col.mastered}"></i>mastered</span></div>
-    <div class="table-scroll"><table class="plain fit"><thead><tr><th>Topic</th><th class="num" title="Concepts you've answered at least one question on">Started</th><th style="width:38%">New · learning · mastered</th><th class="num" title="Average predicted recall of started concepts">Recall</th></tr></thead><tbody>
-    ${rows.map(([t, s]) => `<tr class="${s.archived ? 'muted' : ''}"><td><a href="quiz.html?scope=${encodeURIComponent('topic:' + t)}">${h(t)}</a>${s.archived ? ' <span class="chip">archived</span>' : s.priority !== 'normal' ? ` <span class="chip">${h(s.priority)}</span>` : ''}</td>
-      <td class="num nowrap">${s.started ?? s.concepts - s.new}<span class="muted"> / ${s.concepts}</span></td>
-      <td><div class="stackbar" title="${s.new} new, ${s.learning} learning, ${s.mastered} mastered">${['new', 'learning', 'mastered'].filter(k => s[k]).map(k =>
-        `<div style="flex:${s[k]};background:${col[k]}"></div>`).join('')}</div>
-        <div class="small muted" style="margin-top:2px;font-variant-numeric:tabular-nums">${s.new} · ${s.learning} · ${s.mastered}</div></td>
-      <td class="num">${pct(s.recall_avg)}</td></tr>`).join('')}
-    </tbody></table></div>`;
+    }));
+  };
+  select.onchange = () => { accTopic = select.value; draw(); };
+  draw();
 }
 
 // ------------------------------------------------------------ calibration
@@ -324,25 +292,25 @@ function mastery() {
 function calibration() {
   const ag = kb.stats.calibration.agreement;
   const rows = Object.entries(ag).sort(([a], [b]) => a.localeCompare(b));
-  qs('#agreement').innerHTML = rows.length ? `<div class="table-scroll"><table class="plain fit"><thead><tr><th>Topic</th><th class="num" title="Answers reviewed">Reviewed</th><th class="num">Agreed</th><th class="num" title="Your average self-grade">You</th><th class="num" title="Claude's average grade">Claude</th></tr></thead><tbody>
+  qs('#agreement').innerHTML = rows.length ? `<div class="table-scroll"><table class="plain"><thead><tr><th>Topic</th><th class="num" title="Answers Claude has graded">Answers</th><th class="num">Agreed</th><th class="num" title="Your average self-grade">You</th><th class="num" title="Claude's average grade">Claude</th></tr></thead><tbody>
     ${rows.map(([t, a]) => {
       const bias = (a.self_sum - a.claude_sum) / a.n;
-      return `<tr><td>${h(t)}${Math.abs(bias) >= 0.1 ? `<div><span class="chip pending">${bias > 0 ? 'you grade high' : 'you grade low'}</span></div>` : ''}</td><td class="num">${a.n}</td><td class="num">${pct(a.agree / a.n)}</td>
+      return `<tr><td>${h(topicName(t))}${Math.abs(bias) >= 0.1 ? `<div class="sub t-warn">${bias > 0 ? 'You grade yourself high' : 'You grade yourself low'}</div>` : ''}</td><td class="num">${a.n}</td><td class="num">${pct(a.agree / a.n)}</td>
         <td class="num">${pct(a.self_sum / a.n)}</td><td class="num">${pct(a.claude_sum / a.n)}</td></tr>`;
     }).join('')}</tbody></table></div>`
-    : '<p class="muted small">No reviewed answers yet. Written answers are graded by Claude after each session.</p>';
+    : '<p class="empty">Nothing to compare yet. Claude grades your written answers while you study.</p>';
 
   const conf = kb.stats.calibration.confidence;
   const labels = ['Guessing', 'Fairly sure', 'Certain'];
   const vals = [1, 2, 3].map(c => conf[c].n ? conf[c].score_sum / conf[c].n : null);
-  if (vals.every(v => v == null)) { qs('#conf-chart').parentElement.innerHTML = '<p class="muted small">No graded attempts yet.</p>'; return; }
+  if (vals.every(v => v == null)) { qs('#conf-chart').parentElement.innerHTML = '<p class="empty">No graded answers yet.</p>'; return; }
   charts.push(new Chart(qs('#conf-chart'), {
     type: 'bar',
     data: { labels: labels.map((l, i) => `${l} (${conf[i + 1].n})`), datasets: [{ label: 'Average score', data: vals, backgroundColor: css('--s1'), borderRadius: 4, borderSkipped: 'start', maxBarThickness: 28 }] },
     options: {
       indexAxis: 'y', maintainAspectRatio: false,
-      scales: { x: { min: 0, max: 1, ticks: { callback: v => `${Math.round(v * 100)}%`, stepSize: 0.25 }, grid: { color: css('--grid') }, border: { display: false } },
-                y: { grid: { display: false }, border: { color: css('--axis') } } },
+      scales: { x: { min: 0, max: 1, ticks: { callback: v => `${Math.round(v * 100)}%`, stepSize: 0.25 }, grid: { color: css('--line') }, border: { display: false } },
+                y: { grid: { display: false }, border: { color: css('--line-strong') } } },
       plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => ` ${pct(c.raw)} average score` } } },
     },
   }));
@@ -355,12 +323,12 @@ function weakest() {
   // review, so it would list whatever you studied longest ago.
   const list = kb.concepts.map(c => ({ c, s: kb.state.concepts[c.id] }))
     .filter(x => x.s.attempts > 0 && !x.s.archived && (x.s.recent_score < 1 || x.s.lapses > 0))
-    .sort((a, b) => (a.s.recent_score - b.s.recent_score) || (b.s.lapses - a.s.lapses) || ((b.s.difficulty ?? 0) - (a.s.difficulty ?? 0))).slice(0, 10);
-  qs('#weakest').innerHTML = list.length ? `<div class="table-scroll"><table class="plain fit"><thead><tr><th>Concept</th><th class="num" title="Average score over your last 3 answers">Recent</th><th class="num" title="Times you forgot it after having learnt it">Lapses</th><th>Due</th><th></th></tr></thead><tbody>
-    ${list.map(({ c, s }) => `<tr><td><a href="${noteHref(c.note)}">${h(c.title)}</a><div class="small muted">${h(c.topic)} · ${s.attempts} tr${s.attempts === 1 ? 'y' : 'ies'} · recall ${pct(s.recall)}</div></td>
-      <td class="num">${pct(s.recent_score)}</td><td class="num">${s.lapses}</td><td class="small nowrap">${dueLabel(s)}</td>
-      <td class="num"><a class="btn small compact" href="quiz.html?scope=${encodeURIComponent('concept:' + c.id)}">Quiz</a></td></tr>`).join('')}
-  </tbody></table></div>` : '<p class="muted small">Nothing to work on: every concept you\'ve answered recently was right.</p>';
+    .sort((a, b) => (a.s.recent_score - b.s.recent_score) || (b.s.lapses - a.s.lapses) || ((b.s.difficulty ?? 0) - (a.s.difficulty ?? 0))).slice(0, 6);
+  qs('#weakest').innerHTML = list.length ? `<div class="table-scroll"><table class="plain rows"><tbody>
+    ${list.map(({ c, s }) => `<tr><td><a href="${noteHref(c.note)}">${h(c.title)}</a><div class="sub">${h(topicName(c.topic))} · ${plural(s.attempts, 'try', 'tries')}${s.lapses ? `, forgotten ${s.lapses === 1 ? 'once' : `${s.lapses} times`}` : ''}</div></td>
+      <td class="num" title="Average score over your last 3 answers">${pct(s.recent_score)}</td>
+      <td class="num"><a class="btn small" href="quiz.html?scope=${encodeURIComponent('concept:' + c.id)}" aria-label="Quiz ${h(c.title)}">Quiz</a></td></tr>`).join('')}
+  </tbody></table></div>` : '<p class="empty">Nothing to work on: every concept you\'ve answered recently was right.</p>';
 }
 
 function dueLabel(s) {
@@ -390,26 +358,26 @@ function graph() {
     links.push({ source: c.id, target: t });
   }
   const host = qs('#graph');
-  if (!kb.concepts.length) { host.innerHTML = '<p class="muted" style="padding:16px">No concepts yet.</p>'; return; }
+  if (!kb.concepts.length) { host.innerHTML = '<p class="empty panel">No concepts yet.</p>'; return; }
   gv = forceGraph(host, {
     nodes: kb.concepts.map(c => {
       const s = kb.state.concepts[c.id];
-      return { id: c.id, label: c.title, group: c.topic,
+      return { id: c.id, label: c.title, group: topicName(c.topic),
         color: s.attempts ? recallColor(s.recall ?? 0) : css('--untested'),
         size: 5 + 2.2 * Math.sqrt(Math.min(s.attempts, 50)) };
     }),
     links,
-    groups: Object.fromEntries(topics.map((t, i) => [t, css(`--s${(i % 8) + 1}`)])),
+    groups: Object.fromEntries(topics.map((t, i) => [topicName(t), css(`--s${(i % 8) + 1}`)])),
     theme: { ink: css('--ink'), muted: css('--muted'), line: css('--line-strong'), accent: css('--accent'), surface: css('--surface') },
     onSelect: id => {
       selectedId = id;
       if (id) nodePanel(id);
-      else qs('#node-panel').innerHTML = '<span class="muted">Select a concept.</span>';
+      else qs('#node-panel').innerHTML = '<span class="muted">Select a concept to see how you\'re doing on it.</span>';
     },
     onHover: (n, e) => {
       if (!n) return hideTip();
       const s = kb.state.concepts[n.id];
-      showTip(e, `<b>${h(n.label)}</b><br><span class="muted">${h(n.group)}</span><br>${s.attempts ? `Recall ${pct(s.recall)} · ${s.attempts} attempt${s.attempts > 1 ? 's' : ''}` : 'Untested'}`);
+      showTip(e, `<b>${h(n.label)}</b><br><span class="muted">${h(n.group)}</span><br>${s.attempts ? `Recall ${pct(s.recall)} · ${s.attempts} answer${s.attempts > 1 ? 's' : ''}` : 'Not started'}`);
     },
   });
   if (selectedId && ids.has(selectedId)) { gv.select(selectedId); nodePanel(selectedId); }
@@ -452,20 +420,19 @@ async function nodePanel(id) {
   if (want.length) { try { for (const q of (await api.questions(want)).questions) qCache.set(q.id, q); } catch { /* titles are optional */ } }
   const qText = qid => { const q = qCache.get(qid); return q ? (q.type === 'cloze' ? q.text : q.prompt) : qid; };
   qs('#node-panel').innerHTML = `
-    <h3 style="margin-bottom:2px">${h(c.title)}</h3>
-    <div class="small muted" style="margin-bottom:10px">${h(c.topic)} · <code>${h(c.id)}</code></div>
+    <h3>${h(c.title)}</h3><p class="small muted" title="${h(c.id)}">${h(topicName(c.topic))}</p>
     <table class="plain small"><tbody>
       <tr><td>Recall</td><td class="num">${pct(s.recall)}</td></tr>
-      <tr><td>Status</td><td class="num">${s.mastery}</td></tr>
+      <tr><td>Status</td><td class="num">${h({ new: 'New', learning: 'Learning', mastered: 'Mastered' }[s.mastery])}</td></tr>
       <tr><td>Due</td><td class="num">${dueLabel(s)}</td></tr>
-      <tr><td>Stability</td><td class="num">${s.stability == null ? '–' : `${s.stability.toFixed(1)} days`}</td></tr>
-      <tr><td>Attempts · lapses</td><td class="num">${s.attempts} · ${s.lapses}</td></tr>
+      <tr title="How long until your recall is expected to drop to 90%"><td>Holds for about</td><td class="num">${s.stability == null ? '–' : `${s.stability.toFixed(1)} days`}</td></tr>
+      <tr><td>Answers</td><td class="num">${s.attempts}${s.lapses ? `, forgotten ${s.lapses}×` : ''}</td></tr>
     </tbody></table>
-    <div class="row" style="margin:12px 0"><a class="btn primary small" href="quiz.html?scope=${encodeURIComponent('concept:' + id)}">Quiz with neighbours</a>
+    <div class="row mt"><a class="btn primary small" href="quiz.html?scope=${encodeURIComponent('concept:' + id)}">Quiz with neighbours</a>
       <a class="btn small" href="${noteHref(c.note)}">Note</a>
-      <button class="small ghost" id="archive-concept">${s.archived ? 'Unarchive' : '✓ I know this'}</button></div>
+      <button class="small ghost" id="archive-concept">${s.archived ? 'Unarchive' : 'I know this'}</button></div>
     ${s.archived ? '<p class="small muted">Archived: not asked in sessions unless you quiz it directly.</p>' : ''}
-    ${s.history.length ? `<div class="small muted" style="margin-bottom:4px">History</div><table class="plain small"><tbody>
+    ${s.history.length ? `<div class="section-label">History</div><table class="plain small"><tbody>
       ${s.history.slice().reverse().slice(0, 15).map(x => `<tr><td>${x.ts.slice(0, 10)}</td>
         <td title="${h(qText(x.question_id))}">${pct(x.score)}${x.status === 'pending' ? ' <span class="chip pending">pending</span>' : ''}</td><td>${ratingName[x.rating]}</td></tr>`).join('')}
     </tbody></table>` : '<p class="small muted">Not tested yet.</p>'}`;
