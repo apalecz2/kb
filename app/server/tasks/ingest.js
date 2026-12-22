@@ -7,8 +7,10 @@ import { noteInfo } from '../../core/markdown.js';
 import { topicErrors, topicSummary, AREAS } from '../../core/topics.js';
 import { loadPrompt } from '../store.js';
 import { LEARNER_DIR, LEARNER_INDEX } from '../../core/learner.js';
+import { applyDraft } from './attach.js';
+import { GEN_ITEM } from './generate.js';
+import { STYLES } from '../../core/select.js';
 import { mergeDraft, draftPath, setDraftStatus } from '../drafts.js';
-
 
 export const INGEST_OUT = {
   type: 'object',
@@ -26,6 +28,11 @@ export const INGEST_OUT = {
     },
   },
 };
+
+/** An attachment is read and quizzed in one call, so its questions come back with the notes. */
+const ATTACH_OUT = { ...INGEST_OUT, required: [...INGEST_OUT.required, 'style', 'questions'],
+  properties: { ...INGEST_OUT.properties, style: { type: 'string', enum: STYLES }, questions: { type: 'array', items: GEN_ITEM } } };
+const NOTHING_NEW = 'the draft adds no notes and no concepts';
 
 export const PLAN_OUT = {
   type: 'object',
@@ -111,11 +118,22 @@ export async function plan(ctx, { store, claude }) {
   return { summary: `Planned ${parts.length} part${parts.length === 1 ? '' : 's'} for "${s.title}"`, result: { source_id: s.id, parts: parts.length } };
 }
 
+/** What an attachment changes about an ingest: a few concepts at once, with their questions. */
+async function attachBrief(a) {
+  return '\n\n' + fill(await loadPrompt('attach'), {
+    '{{REQUEST}}': a.request ? `The learner's words when they attached it:\n\n> ${a.request.replace(/\n/g, '\n> ')}` : 'The learner attached it without saying why.',
+    '{{SCOPE}}': a.rest ? 'The most important part is done already; its concepts are in the list of existing concepts. Now cover the rest, at most 12 concepts.'
+      : 'The learner is waiting to start, so be quick: read only what you need. Cover the 6 or fewer concepts that matter most for what they asked, and put the rest in `remaining`.',
+    '{{FORMAT}}': await loadPrompt('question-format'),
+  });
+}
+
 /** The sources an ingest job covers: params.source_ids, or the older single params.source_id. */
 export const ingestSourceIds = p => [...new Set(p.source_ids ?? [p.source_id])].filter(Boolean);
 
 /**
- * params: { source_ids (or source_id), topic, focus?, part?, revise?: draft id, feedback? }
+ * params: { source_ids (or source_id), topic, focus?, part?, revise?: draft id, feedback?,
+ *   attach?: { id, request?, once?, rest? } }  (attach: from the ask bar; see attach.js)
  * The first source is the primary one: a `part` refers to its plan, and the draft is filed under it.
  * -> drafts/<id>.json with status "pending"
  */
@@ -170,22 +188,24 @@ export async function ingest(ctx, { store, claude }) {
     '{{NOTES_INTRO}}': topic ? 'Existing notes in this topic, with their main headings.' : 'Existing notes, with their main headings.',
     '{{CONCEPTS}}': conceptLines, '{{NOTES}}': noteLines, '{{REVISION}}': revision,
   });
+  const brief = p.attach ? await attachBrief(p.attach) : '';
   const label = multi ? `${sources.length} sources` : `"${s.title}"`;
 
-  let output = null, merged = null, prompt = base, model = null;
+  let output = null, merged = null, prompt = base + brief, model = null;
   for (const tryNo of [1, 2]) {
     ctx.progress(tryNo === 1 ? `Reading ${multi ? `${sources.length} sources` : s.title}${focus ? ` (${part?.label ?? 'focus'})` : ''}` : 'Fixing problems in the draft');
-    const out = await claude({ prompt, schema: INGEST_OUT, cwd: store.repo.root, ...readOnly(...ids), files: [...sources.flatMap(readable), ...files.notes.keys(), LEARNER_INDEX], model: files.config.ingest?.model ?? null, signal: ctx.signal, onProgress: x => ctx.log(x.text) });
+    const out = await claude({ prompt, schema: p.attach ? ATTACH_OUT : INGEST_OUT, cwd: store.repo.root, ...readOnly(...ids), files: [...sources.flatMap(readable), ...files.notes.keys(), LEARNER_INDEX], model: files.config.ingest?.model ?? null, signal: ctx.signal, onProgress: x => ctx.log(x.text) });
     ctx.cost(out.cost_usd, out.tokens);
     model = out.model;
     output = out.payload;
     files = await store.files();
     merged = mergeDraft(files, sources, output, { topic });
+    if (p.attach && merged.errors.length === 1 && merged.errors[0] === NOTHING_NEW) merged.errors = []; // the notes cover it already
     ctx.log(`draft: ${merged.concepts.filter(c => c.status === 'new').length} new concept(s), ${merged.notes.length} note(s), ${merged.errors.length} problem(s)`);
     if (!merged.errors.length) break;
     for (const e of merged.errors.slice(0, 20)) ctx.log(`problem: ${e}`);
     if (tryNo === 1) {
-      prompt = `${base}\n\n## Problems with your first attempt\n\nYour output below failed validation. Fix every problem and return the complete corrected output.\n\n${merged.errors.map(e => `- ${e}`).join('\n')}\n\n\`\`\`json\n${JSON.stringify(output, null, 2)}\n\`\`\``;
+      prompt = `${base}${brief}\n\n## Problems with your first attempt\n\nYour output below failed validation. Fix every problem and return the complete corrected output.\n\n${merged.errors.map(e => `- ${e}`).join('\n')}\n\n\`\`\`json\n${JSON.stringify(output, null, 2)}\n\`\`\``;
     }
   }
 
@@ -195,10 +215,19 @@ export async function ingest(ctx, { store, claude }) {
     topic: topic ?? merged.topics[0]?.topic ?? null, topic_mode: topic ? 'given' : 'auto', topics: merged.topics, focus, part: part?.id ?? null,
     revision_of: previous?.id ?? null, feedback: p.feedback ?? null, job_id: ctx.job.id, model,
     summary: String(output.summary ?? '').trim(), remaining: String(output.remaining ?? '').trim(),
+    ...(p.attach ? { attach: p.attach } : {}),
     notes: merged.notes, concepts: merged.concepts, errors: merged.errors, warnings: merged.warnings, output,
   };
   await store.repo.writeJSON(draftPath(id), draft);
   if (previous) await setDraftStatus(store, previous.id, 'superseded');
+  if (p.attach) {
+    const result = { attach_id: p.attach.id, draft_id: id, source_ids: ids, title: multi ? `${sources.length} sources` : s.title, style: output.style, remaining: draft.remaining };
+    const check = [...merged.errors, ...merged.warnings];
+    // Added without asking only when nothing at all looks off; Undo takes it out of study again.
+    if (check.length) return { summary: `Notes for ${label} need a look`, result: { ...result, approved: false, errors: merged.errors.length, check: check.slice(0, 10) } };
+    const out = await applyDraft(store, id, { log: ctx.log });
+    return { summary: `Added ${label}: ${out.newConcepts.length} concepts, ${out.questions.length} questions`, result: { ...result, approved: true, concepts: out.concepts, new_concepts: out.newConcepts.length, questions: out.questions.length } };
+  }
   const n = merged.concepts.filter(c => c.status === 'new').length;
   return {
     summary: `Draft ready for ${label}: ${n} new concept${n === 1 ? '' : 's'} in ${merged.notes.length} note${merged.notes.length === 1 ? '' : 's'}${topic ? '' : ` under ${merged.topics.map(t => t.topic).join(', ') || 'no topic'}`}${merged.errors.length ? `, ${merged.errors.length} problem(s) to fix` : ''}`,

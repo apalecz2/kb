@@ -3,11 +3,12 @@
 import { validate, checkQuestion } from '../../core/schema.js';
 import { normalizeAnswer, inTopic, isoLocal } from '../../core/util.js';
 import { sectionOf, citations } from '../../core/markdown.js';
+import { makeFocus } from '../../core/focus.js';
 import { loadPrompt, loadSchemas } from '../store.js';
 import { PATHS } from '../repo.js';
 import { learnerPath, LEARNER_INDEX, LEARNER_DIR } from '../../core/learner.js';
 
-const GEN_ITEM = {
+export const GEN_ITEM = {
   type: 'object',
   required: ['type', 'concepts', 'difficulty', 'prompt', 'explanation', 'source'],
   properties: {
@@ -29,7 +30,7 @@ const GEN_ITEM = {
 export const GEN_OUT = { type: 'object', required: ['questions'], properties: { questions: { type: 'array', items: GEN_ITEM } } };
 const QUESTION_FIELDS = ['type', 'concepts', 'difficulty', 'prompt', 'explanation', 'source', 'options', 'answer', 'text', 'accept', 'key_points', 'model_answer'];
 
-const STYLE_TEXT = {
+export const STYLE_TEXT = {
   interview: 'Follow "What to ask" in CLAUDE.md: ask what an interviewer, or a senior colleague, would care\nthat someone understands. Favour why, when, trade-offs, what goes wrong and realistic scenarios\nover definitions.',
   learn: 'These questions are for learning the material, not for an interview. Follow "Questions for learning"\nin CLAUDE.md: check that the learner understood the main ideas and can recall and connect them.',
 };
@@ -84,6 +85,51 @@ export function sourcesFor(q, snap) {
 const promptText = q => (q.type === 'cloze' ? q.text : q.prompt) ?? '';
 
 /**
+ * Check questions Claude wrote against the schema, their concepts, their note section and the pool.
+ * `ids` are the concepts they may test. Returns { accepted: [{ q, replaces }], rejected: [[index, why]] }.
+ */
+export async function checkQuestions(list, snap, { ids, style = 'interview', sourceIds = [], flaggedIds = new Set(), where = 'this quiz' }) {
+  const schemas = await loadSchemas();
+  const resolve = c => snap.index.resolve(c);
+  const today = isoLocal().slice(0, 10);
+  const accepted = [], rejected = [], rewritten = new Set();
+  const seenPrompts = new Set(snap.rawPool.map(q => normalizeAnswer(promptText(q))));
+  for (const [i, raw] of (list ?? []).entries()) {
+    if (!raw || typeof raw !== 'object') { rejected.push([i, 'not an object']); continue; }
+    const q = { v: 1, id: 'q-0000', type: raw.type };
+    for (const k of QUESTION_FIELDS) if (k in raw && k !== 'type') q[k] = raw[k];
+    q.concepts = (q.concepts ?? []).map(c => resolve(c) ?? c);
+    for (const kp of q.key_points ?? []) if (kp && typeof kp === 'object') kp.concept = resolve(kp.concept) ?? kp.concept;
+    Object.assign(q, { ...(style === 'learn' ? { style } : {}), created: today, generator: 'claude-p' });
+    const errs = validate(schemas.question, q);
+    if (!errs.length) {
+      errs.push(...checkQuestion(q, snap.index));
+      const [p, a] = q.source.split('#');
+      const note = snap.notes.get(p);
+      if (!note) errs.push(`source: ${p} does not exist`);
+      else if (a && !note.anchors.has(a)) errs.push(`source: no heading with anchor #${a} in ${p}`);
+      else {
+        const src = sourcesFor(q, snap);
+        if (src.length) q.sources = src;
+        if (sourceIds.length && !src.some(id => sourceIds.includes(id))) errs.push(`its section does not cite ${sourceIds.join(' or ')}`);
+      }
+    }
+    if (!q.concepts.some(c => ids.has(c))) errs.push(`tests no concept in ${where}`);
+    const key = normalizeAnswer(promptText(q));
+    if (seenPrompts.has(key)) errs.push('duplicates an existing question');
+    if (raw.replaces != null) {
+      if (!flaggedIds.has(raw.replaces)) errs.push(`replaces "${raw.replaces}", which is not a flagged question in this topic`);
+      else if (rewritten.has(raw.replaces)) errs.push(`second rewrite of "${raw.replaces}"`);
+    }
+    if (errs.length) { rejected.push([i, errs.join('; ')]); continue; }
+    seenPrompts.add(key);
+    accepted.push({ q, replaces: raw.replaces ?? null });
+    if (raw.replaces) rewritten.add(raw.replaces);
+  }
+  return { accepted, rejected };
+}
+
+/**
  * params: { topic, n?, source? }, or for one quiz { concepts, n, sources?, style?, types?, request? }:
  * `request` is what the learner typed, so the questions can lean the way they asked.
  */
@@ -94,7 +140,10 @@ export async function generate(ctx, { store, claude }, { dryRun = false } = {}) 
   const sourceIds = ctx.params.sources ?? (ctx.params.source ? [ctx.params.source] : []);
   const style = ctx.params.style === 'learn' ? 'learn' : 'interview';
   const asked = String(ctx.params.topic ?? '').replace(/^\/+|\/+$/g, '');
-  const concepts = snap.concepts.filter(c => (named ? named.has(c.id) : inTopic(c.topic, asked)));
+  let concepts = snap.concepts.filter(c => (named ? named.has(c.id) : inTopic(c.topic, asked)));
+  // Archived concepts aren't studied, so a topic's questions go to the others.
+  const focus = makeFocus(snap.focus, snap.concepts);
+  if (!named && concepts.some(c => !focus.ownArchived(c.id))) concepts = concepts.filter(c => !focus.ownArchived(c.id));
   const topicList = [...new Set(concepts.map(c => c.topic))].sort();
   const topic = named ? topicList.join(', ') : asked;
   if (!concepts.length) {
@@ -132,8 +181,10 @@ export async function generate(ctx, { store, claude }, { dryRun = false } = {}) 
   const sourceText = sourceIds.length ? `Only write questions answerable from material the notes cite to ${sourceIds.map(id => `\`${id}\``).join(' or ')} (citations like [@${sourceIds[0]} ...]). Cite as \`source\` a section that carries such a citation. Skip concepts that have no such material.` : '';
   const requestText = ctx.params.request ? `The learner asked for this quiz in these words; lean the questions that way, within the rules:\n\n> ${ctx.params.request.replace(/\n/g, '\n> ')}` : '';
 
+  const format = await loadPrompt('question-format');
   const prompt = (await loadPrompt('generate'))
     .replace('{{TOPIC}}', topic)
+    .replace('{{FORMAT}}', () => format)
     .replace('{{NOTES}}', notePaths.map(p => `- ${p}`).join('\n'))
     .replace('{{CONCEPTS}}', conceptLines)
     .replace('{{N}}', String(n))
@@ -157,45 +208,9 @@ export async function generate(ctx, { store, claude }, { dryRun = false } = {}) 
   ctx.cost(out.cost_usd, out.tokens);
   ctx.progress('Checking questions');
 
-  const schemas = await loadSchemas();
-  const flaggedIds = new Set(flagged.map(q => q.id));
-  const today = isoLocal().slice(0, 10);
-  const accepted = [], retires = [], rejected = [], rewritten = new Set();
-  const seenPrompts = new Set(snap.rawPool.map(q => normalizeAnswer(promptText(q))));
-  for (const [i, raw] of (out.payload?.questions ?? []).entries()) {
-    if (!raw || typeof raw !== 'object') { rejected.push([i, 'not an object']); continue; }
-    const q = { v: 1, id: 'q-0000', type: raw.type };
-    for (const k of QUESTION_FIELDS) if (k in raw && k !== 'type') q[k] = raw[k];
-    q.concepts = (q.concepts ?? []).map(c => resolve(c) ?? c);
-    for (const kp of q.key_points ?? []) if (kp && typeof kp === 'object') kp.concept = resolve(kp.concept) ?? kp.concept;
-    Object.assign(q, { ...(style === 'learn' ? { style } : {}), created: today, generator: 'claude-p' });
-    const errs = validate(schemas.question, q);
-    if (!errs.length) {
-      errs.push(...checkQuestion(q, snap.index));
-      const [p, a] = q.source.split('#');
-      const note = snap.notes.get(p);
-      if (!note) errs.push(`source: ${p} does not exist`);
-      else if (a && !note.anchors.has(a)) errs.push(`source: no heading with anchor #${a} in ${p}`);
-      else {
-        const src = sourcesFor(q, snap);
-        if (src.length) q.sources = src;
-        if (sourceIds.length && !src.some(id => sourceIds.includes(id))) errs.push(`its section does not cite ${sourceIds.join(' or ')}`);
-      }
-    }
-    if (!q.concepts.some(c => ids.has(c))) errs.push(`tests no concept in ${topic}`);
-    const key = normalizeAnswer(promptText(q));
-    if (seenPrompts.has(key)) errs.push('duplicates an existing question');
-    if (raw.replaces != null) {
-      if (!flaggedIds.has(raw.replaces)) errs.push(`replaces "${raw.replaces}", which is not a flagged question in this topic`);
-      else if (rewritten.has(raw.replaces)) errs.push(`second rewrite of "${raw.replaces}"`);
-    }
-    if (errs.length) { rejected.push([i, errs.join('; ')]); continue; }
-    seenPrompts.add(key);
-    accepted.push({ q, replaces: raw.replaces ?? null });
-    if (raw.replaces) rewritten.add(raw.replaces);
-  }
-
-  retires.push(...await appendNewQuestions(store, accepted));
+  const { accepted, rejected } = await checkQuestions(out.payload?.questions, snap, { ids, style, sourceIds, flaggedIds: new Set(flagged.map(q => q.id)), where: topic });
+  const rewritten = new Set(accepted.map(a => a.replaces).filter(Boolean));
+  const retires = await appendNewQuestions(store, accepted);
 
   const byType = {};
   for (const { q } of accepted) byType[q.type] = (byType[q.type] ?? 0) + 1;

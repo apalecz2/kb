@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { HttpError, readJSON } from './http.js';
 import { PATHS } from './repo.js';
 import { buildSession, activeQuestions, openFixes, MAX_FIXES, TYPES, STYLES, parseScope, parseMix, activeConceptsInScope, formatScope } from '../core/select.js';
+import { applyDraft, undoAttachment, attachmentKind } from './tasks/attach.js';
 import { learnerFiles, learnerPath } from '../core/learner.js';
 import { PRIORITIES } from '../core/focus.js';
 import { isoLocal } from '../core/util.js';
@@ -17,7 +18,7 @@ import { validateKB } from '../core/validate.js';
 import { pendingAttempts } from './tasks/review.js';
 import { fixView, TUTOR_ASKS, MAX_TURNS } from './tasks/tutor.js';
 import { automationConfig, AUTOMATION_DEFAULTS } from './automation.js';
-import { approveDraft, setDraftStatus, listDrafts, publicDraft, draftPath, draftSourceIds } from './drafts.js';
+import { setDraftStatus, listDrafts, publicDraft, draftPath, draftSourceIds } from './drafts.js';
 import { KINDS } from './sources/acquire.js';
 import { topicErrors } from '../core/topics.js';
 import { claudeReady } from './claude.js';
@@ -392,18 +393,41 @@ export function registerApi(router, { store, jobs, automation, hub, usage }) {
     const b = await readJSON(req);
     if (!/^[\w-]+$/.test(id)) throw bad('Bad draft id');
     let out;
-    try { out = await approveDraft(store, id, { exclude: Array.isArray(b.exclude) ? b.exclude.map(String) : [] }); }
+    try { out = await applyDraft(store, id, { exclude: Array.isArray(b.exclude) ? b.exclude.map(String) : [] }); }
     catch (e) { if (e.details) throw new HttpError(409, e.message, e.details); throw e; }
     const n = int(b.generate, 0, 100, 0);
     const queued = n ? out.topics.map(t => jobs.enqueue('generate', { topic: t, n }, { reason: 'after ingest' })) : [];
-    return { draft: publicDraft(out.draft), new_concepts: out.newConcepts, jobs: queued };
+    return { draft: publicDraft(out.draft), new_concepts: out.newConcepts, concepts: out.concepts, jobs: queued };
+  });
+
+  // Attach files, links or pasted text and study them: fetched, read and added without more questions.
+  r('POST', '/api/attach', async req => {
+    const b = await readJSON(req);
+    if (!Array.isArray(b.items) || !b.items.length) throw bad('Attach a file or a link');
+    if (b.items.length > 5) throw bad('At most 5 attachments at once');
+    const items = b.items.map(x => {
+      if (x?.upload?.id) return { kind: 'file', upload: { id: String(x.upload.id), name: String(x.upload.name ?? '') } };
+      if (typeof x?.url === 'string' && /^https?:\/\/\S+$/.test(x.url)) return { kind: attachmentKind(x.url), url: x.url };
+      if (typeof x?.text === 'string' && x.text.trim()) return { kind: 'text', text: x.text };
+      throw bad('Each attachment is a file, a web address or some text');
+    });
+    const request = String(b.request ?? '').trim().slice(0, 2000);
+    const attach = { id: randomUUID(), ...(request ? { request } : {}), ...(b.once ? { once: true } : {}) };
+    return { id: attach.id, job: jobs.enqueue('attach', { items, attach }) };
+  });
+
+  r('POST', '/api/attach/:id/undo', async (req, res, { id }) => {
+    for (const j of jobs.active()) if (j.params.attach?.id === id) jobs.cancel(j.id);
+    const out = await undoAttachment(store, id);
+    if (!out) throw notFound('Nothing to undo');
+    return out;
   });
 
   r('POST', '/api/drafts/:id/revise', async (req, res, { id }) => {
     const b = await readJSON(req);
     const d = await store.repo.readJSON(draftPath(id)).catch(() => { throw notFound(`No draft ${id}`); });
     if (d.status !== 'pending') throw bad(`Draft is ${d.status}`);
-    const params = { source_ids: draftSourceIds(d), ...(d.topic_mode === 'auto' ? {} : { topic: d.topic }), ...(d.part ? { part: d.part } : {}), ...(d.focus ? { focus: d.focus } : {}), revise: id, feedback: String(b.feedback ?? '').slice(0, 4000) };
+    const params = { source_ids: draftSourceIds(d), ...(d.topic_mode === 'auto' ? {} : { topic: d.topic }), ...(d.part ? { part: d.part } : {}), ...(d.focus ? { focus: d.focus } : {}), ...(d.attach ? { attach: d.attach } : {}), revise: id, feedback: String(b.feedback ?? '').slice(0, 4000) };
     return { job: jobs.enqueue('ingest', params) };
   });
 

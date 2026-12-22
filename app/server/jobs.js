@@ -1,6 +1,6 @@
 // Background jobs: grading, generating, ingesting, fetching sources. Each kind runs in a lane and
-// each lane runs one job at a time: `claude` (generate, ingest, plan), `live` (grading and tutoring,
-// which the learner is waiting on) and `io` (downloads). Writes go through repo transactions, so
+// each lane runs one job at a time: `claude` (generate, ingest, plan), `live` (grading, tutoring and planning a quiz,
+// which the learner is waiting on), `attach` (reading an attachment) and `io` (downloads). Writes go through repo transactions, so
 // jobs in different lanes can't race. Finished jobs are appended to
 // log/jobs.jsonl so the activity page survives restarts.
 import { randomUUID } from 'node:crypto';
@@ -110,7 +110,8 @@ export class Jobs extends EventEmitter {
   idle() {
     if (!this.active().length) return Promise.resolve();
     return new Promise(res => {
-      const check = () => { if (!this.active().length) { this.off('job', check); res(); } };
+      // Look a moment later: a finished job may queue the next one.
+      const check = () => queueMicrotask(() => { if (!this.active().length) { this.off('job', check); res(); } });
       this.on('job', check);
     });
   }

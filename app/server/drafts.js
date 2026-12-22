@@ -106,6 +106,9 @@ export function mergeDraft(files, sources, output, { exclude = [], topic = null 
     if (oldInfo) {
       const kept = new Set(noteInfo(content).anchors);
       const lost = [...oldInfo.anchors].filter(a => !kept.has(a));
+      const now = new Set(n.body.split('\n').map(l => l.trim()));
+      const gone = before.replace(/^---\n[\s\S]*?\n---\n?/, '').split('\n').filter(l => l.trim() && !now.has(l.trim())).length;
+      if (gone) warnings.push(`${n.path} changes or drops ${gone} line${gone === 1 ? '' : 's'} already in it`);
       if (lost.length) warnings.push(`${n.path} drops existing heading${lost.length > 1 ? 's' : ''} #${lost.join(', #')}`);
     }
     notes.set(n.path, content);

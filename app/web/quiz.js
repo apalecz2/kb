@@ -1,6 +1,7 @@
 import { issuesBanner, escapeHtml as h, pct, plural, localGet, localSet, action, toast, activeJobs, streakRepairBanner, relativeDay } from './common.js';
 import { api } from './api.js';
 import { parseScope, formatScope, parseMix, MAX_FIXES, TYPES } from '/core/select.js';
+import { attachInput, showAttachments } from './attach.js';
 import { showFix, showRecall } from './fix.js';
 import { clozeMatches, rubricOf, MISS, FULL } from '/core/grade.js';
 import { renderMarkdown } from '/core/markdown.js';
@@ -36,6 +37,7 @@ export async function mount(el, { on, onKbChange }) {
   onKbChange(() => { if (!session) start({ keep: true }); else if (session.done) refreshSummary(); });
   let t = null;
   on('job', j => {
+    if (!session && j.params?.attach) followAttachments();
     if (!session) { updateStatus(); if (j.kind === 'generate' && !['queued', 'running'].includes(j.status)) previewQuiz(); return; }
     // A failed review writes nothing, so refresh on job changes too, not only on file changes.
     if (session.done && j.kind === 'review' && !['queued', 'running'].includes(j.status)) { clearTimeout(t); t = setTimeout(refreshSummary, 400); }
@@ -47,6 +49,7 @@ export async function mount(el, { on, onKbChange }) {
 // The quiz on the start screen: { title, reason?, request?, scope, size, mix, filters }. filters as in
 // core/select.js questionFits. The daily review unless the address or a request says otherwise.
 let quiz = null, newestReview = null;
+let attachments = null, waitingFor = null; // the ask form's attachments; the one sent from here, until its quiz is ready
 
 const daily = () => ({ title: 'Daily review', scope: 'all', size: kb.config.session_size, mix: 'balanced', filters: {} });
 const topicQuiz = t => ({ ...daily(), title: t, scope: `topic:${t}` });
@@ -88,8 +91,10 @@ function renderStart(reviews) {
       <h1>${away ? 'Welcome back' : 'What do you want to study?'}</h1>
       ${away ? `<p>${plural(kb.config.session_size, 'question')} today; the rest will wait. It starts easy.</p>` : ''}
       <label class="visually-hidden" for="ask-text">What do you want to study?</label>
-      <div class="ask-box"><textarea id="ask-text" rows="2" maxlength="2000" placeholder="Git interview prep, or: check I understood the Scrum guide"></textarea>
-        <div class="row"><span class="small muted" id="ask-status" role="status"></span><span class="spacer"></span><button type="submit" id="ask-go">Plan a quiz</button></div></div>
+      <div class="ask-box"><textarea id="ask-text" rows="2" maxlength="2000" placeholder="Git interview prep, or attach something you just read"></textarea>
+        <div id="attached" class="row hidden"></div>
+        <input type="file" id="ask-file" multiple hidden accept=".pdf,.md,.markdown,.mdx,.txt,.text,.rst,.adoc,.html,.htm,.vtt,.srt">
+        <div class="row"><button type="button" class="ghost" id="ask-attach" title="PDF, Markdown, text, web page or transcript. You can also drop files here or paste a link.">＋ Attach</button><span class="small muted" id="ask-status" role="status"></span><span class="spacer"></span><button type="submit" id="ask-go">Plan a quiz</button></div></div>
       <div class="row shortcuts">
         <button type="button" data-pick="daily">Daily review</button>
         ${gaps ? `<button type="button" data-pick="fix">Fix ${plural(gaps, 'gap')}</button>` : ''}
@@ -97,11 +102,14 @@ function renderStart(reviews) {
         ${recentTopics().map(t => `<button type="button" data-topic="${h(t)}">${h(t.split('/').at(-1).replace(/-/g, ' '))}</button>`).join('')}
       </div>
     </form>
+    <div id="attachments"></div>
     ${kb.concepts.length ? '<section class="card" id="quiz"></section>' : '<div class="banner warn">Nothing to study yet. <a href="library.html">Add a source in the Library</a> to build notes and questions.</div>'}`;
 
   const text = app.querySelector('#ask-text');
   text.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); app.querySelector('#ask').requestSubmit(); } });
   app.querySelector('#ask').addEventListener('submit', e => { e.preventDefault(); ask(text.value.trim()); });
+  attachments = attachInput(app.querySelector('#ask'));
+  followAttachments();
   const pick = q => { quiz = q; renderQuiz(); };
   app.querySelector('[data-pick=daily]').addEventListener('click', () => pick(daily()));
   app.querySelector('[data-pick=new]').addEventListener('click', () => pick({ ...daily(), title: 'New material', mix: 'new' }));
@@ -115,18 +123,38 @@ function renderStart(reviews) {
 /** A typed request: Claude picks what it covers, then the learner checks the card and starts. */
 async function ask(request) {
   const go = app.querySelector('#ask-go'), status = app.querySelector('#ask-status');
-  if (!request || go.disabled) return;
+  if (go.disabled) return;
   go.disabled = true;
-  status.innerHTML = '<span class="spinner inline"></span> Looking through your notes…';
   try {
+    const sent = await attachments.send(request);
+    if (sent) {
+      waitingFor = sent;
+      if (status.isConnected) { app.querySelector('#ask-text').value = ''; status.textContent = ''; followAttachments(); }
+      return;
+    }
+    if (!request) return;
+    status.innerHTML = '<span class="spinner inline"></span> Looking through your notes…';
     const { quiz: q } = await api.compose(request);
     if (!status.isConnected) return;
     status.textContent = '';
-    if (!q.filters.concepts.length) { status.textContent = q.reason || 'Nothing in your notes matches that yet.'; return; }
+    if (!q.filters.concepts.length) { status.textContent = `${q.reason || 'Nothing in your notes matches that yet.'} Attach something on it to add it.`; return; }
     quiz = { ...q, scope: 'all', request };
     renderQuiz();
     app.querySelector('#go').focus();
   } catch (e) { status.textContent = e.message; } finally { go.disabled = false; }
+}
+
+/** Show what was attached lately, and put its quiz on the card when it is ready. */
+async function followAttachments() {
+  const box = app.querySelector('#attachments');
+  if (!box) return;
+  const onQuiz = async q => {
+    if (!app.querySelector('#quiz')) return start(); // the first material ever: the page had no card yet
+    kb = await api.kb();
+    quiz = q ?? daily();
+    renderQuiz();
+  };
+  if (await showAttachments(box, { onQuiz, size: kb.config.session_size, mine: waitingFor })) waitingFor = null;
 }
 
 const STYLE_LABEL = { interview: 'Interview: why, trade-offs, scenarios', learn: 'Learning: main ideas and recall' };

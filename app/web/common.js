@@ -31,6 +31,7 @@ export function topbar() {
     if (j.status === 'queued' || j.status === 'running') active.set(j.id, j);
     else {
       active.delete(j.id);
+      if (j.params?.attach) { renderPill(); return; } // the Study page shows these
       if (was || j.reason !== 'manual') notifyFinished(j);
     }
     renderPill();

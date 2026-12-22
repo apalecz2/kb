@@ -2,10 +2,15 @@
 
 body[data-page="quiz"] {
   .form-grid select { max-width: 420px; }
-  #ask { margin-bottom: 20px; }
+  #ask { margin: 20px 0; }
+  #ask:first-child { margin-top: 0; }
   .ask-box { border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); padding: 10px 12px; }
   .ask-box:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
   .ask-box textarea { width: 100%; border: 0; background: none; padding: 0; resize: vertical; outline: none; font-size: 1.05rem; }
+  .ask-box.drop { border-color: var(--accent); background: var(--accent-wash); }
+  .ask-box #attached { margin: 6px 0; }
+  .attachment { padding: 14px 16px; margin-bottom: 16px; }
+  .attachment .row { margin-top: 8px; }
   .shortcuts { margin-top: 10px; }
   .shortcuts button { border-radius: 99px; padding: 5px 12px; font-size: 0.88rem; }
   #size { width: 90px; }

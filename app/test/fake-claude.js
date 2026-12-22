@@ -23,6 +23,7 @@ process.stdin.on('end', async () => {
   let out;
   if (props.results) out = review();
   else if (props.mix) out = compose();
+  else if (props.notes && props.questions) out = attach();
   else if (props.questions) out = generate();
   else if (props.parts) out = plan();
   else if (props.notes) out = ingest();
@@ -80,6 +81,15 @@ function compose() {
 
 function plan() {
   return { summary: 'A short source.', topic: prompt.match(/`([a-z0-9/-]+)`, /)?.[1] ?? 'misc/fake', parts: [{ label: 'Part one', focus: 'The first half' }, { label: 'Part two', focus: 'The second half' }] };
+}
+
+/** An ingest with one question per concept, plus one that must be rejected. "messy" leaves the citations out. */
+function attach() {
+  const out = ingest();
+  if (/> .*messy/.test(prompt)) for (const n of out.notes) n.body = n.body.replace(/ \[@[^\]]+\]/g, '');
+  const q = c => ({ type: 'mc', concepts: [c.id], difficulty: 1, prompt: `What is ${c.id}?`, options: ['a', 'b', 'c', 'd'], answer: 0, explanation: 'Because.', source: c.note });
+  const rest = /part is done already/.test(prompt);
+  return { ...out, style: 'learn', remaining: rest ? '' : 'The second half', questions: [...out.concepts.map(q), { ...q(out.concepts[0]), prompt: 'Bad?', source: 'notes/none.md#x' }] };
 }
 
 function ingest() {

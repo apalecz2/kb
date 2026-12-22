@@ -2,9 +2,9 @@
 
 A personal study system that runs on your machine. Add material (book PDFs, documentation,
 Wikipedia articles, video transcripts, your own notes) and Claude turns it into cited notes and
-concepts, which you approve. From those it writes quiz questions. You quiz yourself; Claude grades
+concepts. From those it writes quiz questions. You quiz yourself; Claude grades
 your written answers in the background, and FSRS spaced repetition decides what comes up next.
-A dashboard shows streaks, accuracy, calibration and a concept graph.
+A Progress page shows readiness, streaks, accuracy, calibration and a concept graph.
 
 Everything is plain files in this folder. The server reads and writes them; it holds no other
 state, so you can read, back up or version the folder like any other.
@@ -18,7 +18,7 @@ state, so you can read, back up or version the folder like any other.
 - [Long answers without the treadmill](#long-answers-without-the-treadmill)
 - [Priority and archiving](#priority-and-archiving)
 - [Grading](#grading)
-- [Dashboard](#dashboard)
+- [Progress](#progress)
 - [Activity and settings](#activity-and-settings)
 - [Using it from your phone](#using-it-from-your-phone)
 - [Home server](#home-server)
@@ -53,17 +53,16 @@ npm start            # starts the server and opens http://localhost:8765/
 
 `npm run serve` starts it without opening a browser. Stop it with Ctrl+C.
 
-The knowledge base starts empty. Open **Library**, add a source and ingest it to get your first
-notes and questions.
+The knowledge base starts empty. Attach something on the Study page, or add a source
+in the **Library**, to get your first notes and questions.
 
 ## The study loop
 
-1. **Library → Add a source.** Upload a PDF, paste text, or point it at a web page, Wikipedia
-   article, YouTube video, GitHub docs folder or man page.
-2. **Ingest.** Claude reads the source and drafts notes and concepts. Big sources are planned
-   into parts first (one chapter or doc section at a time).
-3. **Review the draft and approve it.** Nothing is added to the knowledge base until you do.
-   Approving can also generate the first questions.
+1. **Attach what you want to learn** on the Study page: a file, a link or pasted text. Claude reads
+   it, adds notes on the most important ideas and writes the first questions, usually within a few
+   minutes. Meanwhile, study something you already have.
+2. **Or ask for a quiz** on what's already there, in your own words, or use a shortcut.
+3. **Check the card**: what the quiz covers, which sources it's based on. Change anything, then Start.
 4. **Quiz.** Answer, rate your confidence, see the answer, self-grade written answers.
 5. **Fix what you missed**, one short card at a time. Claude grades written answers while you
    carry on, and anything it finds joins the cards at the end.
@@ -75,7 +74,25 @@ notification when a job finishes, with a link to its result.
 
 ## Adding material
 
-Open **Library**. Every source is saved under `sources/<id>/` exactly as retrieved, along with
+### Attaching on the Study page
+
+Press **Attach**, drop files on the box, or paste a link or a long text, and say what you want from
+it ("check I understood this"). Up to 5 at once are read together.
+
+- Claude covers the 6 most important concepts first, with questions, so you can start soon. It then
+  reads the rest in the background (up to 12 more). For a whole book, use the Library instead and
+  plan it into parts.
+- Nothing asks for your approval, unless validation finds an error or a warning. Then the notes wait,
+  with the reason and a **Use them anyway** button.
+- **Undo** (shown for a day) stops the new concepts and questions from coming up. The notes stay.
+- **Just this once** keeps the material out of daily review. You can still quiz it by asking for it.
+
+You haven't read these notes when you're quizzed on them, so flag a question that looks wrong and use
+**See the notes** to check the citations.
+
+### In the Library
+
+Open **Library** for more control: parts, topics, combining sources, and reading every draft first. Every source is saved under `sources/<id>/` exactly as retrieved, along with
 the text extracted from it. It is registered in `sources.json` with where it came from, its
 version and when it was retrieved, so notes can cite it precisely and you can check them later.
 
@@ -481,7 +498,7 @@ rules, if the old grades were harsher.
 **A missed written answer doesn't come straight back.** It waits `written_retry_days` (3), so
 other questions and follow-ups on the concept come first.
 
-To grade right away, use **Grade now** (quiz start screen or dashboard) or **Activity → Grade
+To grade right away, use **Grade now** (Study or Progress) or **Activity → Grade
 pending answers**.
 
 ### Scheduling
@@ -541,8 +558,8 @@ either off.
 
 **Activity** lists every background job (adding sources, planning, ingesting, generating,
 grading) with its status, duration, Claude usage as reported by the CLI, and a log that includes
-which files Claude read. Queued or running jobs can be cancelled. Jobs run one Claude call at a
-time; downloads run alongside. The page also shows **validation** results.
+which files Claude read. Queued or running jobs can be cancelled. Ingesting and generating run
+one at a time; grading, tutoring, attachments and downloads run alongside, so they don't wait. The page also shows **validation** results.
 
 ### Claude usage and limits
 
@@ -709,7 +726,7 @@ kb/
   questions/pool.jsonl questions, append only
   log/attempts.jsonl   attempts, reviews, flags, retirements, append only
   log/jobs.jsonl       finished background jobs
-  drafts/              ingest drafts awaiting approval
+  drafts/              ingest drafts, waiting or already added
   derived/             learner/ (what Claude reads about you), state.json and stats.json,
                        rebuilt from the log; safe to delete
   app/

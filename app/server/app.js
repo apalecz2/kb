@@ -10,6 +10,7 @@ import { tutor } from './tasks/tutor.js';
 import { compose } from './tasks/compose.js';
 import { generate } from './tasks/generate.js';
 import { ingest, plan } from './tasks/ingest.js';
+import { attach } from './tasks/attach.js';
 import { acquire } from './sources/acquire.js';
 import { registerApi } from './api.js';
 import { Usage } from './usage.js';
@@ -55,6 +56,9 @@ export async function createApp({ root, token = null, claude = runClaude }) {
   jobs.register('compose', { lane: 'live', title: () => 'Plan a quiz', run: ctx => compose(ctx, env) });
   jobs.register('generate', { lane: 'claude', title: titleOf.generate, run: ctx => generate(ctx, env) });
   jobs.register('ingest', { lane: 'claude', title: titleOf.ingest, run: ctx => ingest(ctx, env) });
+  // An attachment is read in its own lane: neither a long ingest nor grading waits for the other.
+  jobs.register('attach', { lane: 'io', title: () => 'Fetch an attachment', run: ctx => attach(ctx, env) });
+  jobs.register('study', { lane: 'attach', title: p => `Read ${p.source_ids.join(' + ')}`, run: ctx => ingest(ctx, env) });
   jobs.register('plan', { lane: 'claude', title: titleOf.plan, run: ctx => plan(ctx, env) });
   jobs.register('acquire', { lane: 'io', title: titleOf.acquire, run: ctx => acquire(ctx, env) });
   jobs.on('job', j => hub.broadcast('job', j));
@@ -64,6 +68,10 @@ export async function createApp({ root, token = null, claude = runClaude }) {
   // A finished ingest that produced a draft, or a source that was added, may want follow-up work.
   jobs.on('finished', j => {
     if (j.status !== 'done') return;
+    if (j.kind === 'attach') jobs.enqueue('study', { source_ids: j.result.source_ids, attach: j.params.attach }, { reason: 'attached' });
+    // The first concepts are ready to study; read the rest behind them. One more run, not a loop:
+    // a long book is better planned into parts in the Library.
+    if (j.kind === 'study' && j.result?.approved && j.result.remaining && !j.params.attach.once) jobs.enqueue('ingest', { source_ids: j.params.source_ids, focus: j.result.remaining, attach: { ...j.params.attach, rest: true } }, { reason: 'rest of an attachment' });
     if (j.kind === 'acquire' && j.params.auto_plan && j.result?.source_id) jobs.enqueue('plan', { source_id: j.result.source_id }, { reason: 'after adding source' });
     if (j.kind === 'acquire' && j.params.auto_ingest && j.result?.source_id) jobs.enqueue('ingest', { source_ids: [j.result.source_id], ...(j.params.topic ? { topic: j.params.topic } : {}) }, { reason: 'after adding source' });
   });

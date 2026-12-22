@@ -25,8 +25,8 @@ function ideaHtml({ question: q, missed, lesson }, teach = false) {
   if (q.type === 'mc') main = `<p><b>${h(q.options[q.answer])}</b></p>${md(why)}`;
   else if (q.type === 'cloze') main = `<p>${h(q.text).replace('___', () => `<b>${h(q.accept[0])}</b>`)}</p>${md(why)}`;
   else {
-    main = missed.slice(0, 2).map((m, i) => `<p><b>${h(m.point)}</b></p>${m.note && i === 0 ? `<p>${h(m.note)}</p>` : ''}`).join('') || md(why);
-    if (missed.length > 2) extra.push(`<p>Also missed:</p><ul>${missed.slice(2).map(m => `<li>${h(m.point)}</li>`).join('')}</ul>`);
+    main = missed.slice(0, 2).map((m, i) => `<div class="point">${md(m.point)}</div>${m.note && i === 0 ? `<p>${h(m.note)}</p>` : ''}`).join('') || md(why);
+    if (missed.length > 2) extra.push(`<p>Also missed:</p><ul>${missed.slice(2).map(m => `<li>${md(m.point)}</li>`).join('')}</ul>`);
     extra.push(md(q.explanation));
   }
   if (['mc', 'cloze'].includes(q.type) && moreWhy) extra.push(md(moreWhy));

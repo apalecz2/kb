@@ -179,6 +179,41 @@ describe('server', () => {
     assert.equal((await POST(`/api/drafts/${draftId}/approve`, {})).status, 409, 'a draft is approved once');
   });
 
+  test('an attachment is read and added in one go, and can be undone', async () => {
+    const { data } = await POST('/api/attach', { items: [{ text: '# Rocket flight basics\n\nRockets push gas out.' }], request: 'check I understood this' });
+    await app.jobs.idle();
+    const study = app.jobs.list().find(j => j.kind === 'study' && j.params.attach.id === data.id);
+    assert.equal(study.status, 'done', study.error);
+    assert.equal(study.result.approved, true, JSON.stringify(study.result));
+    assert.equal(study.result.questions, 2, 'the question with a bad note anchor is rejected');
+    const prev = (await POST('/api/session/preview', { filters: { concepts: study.result.concepts, style: 'learn' } })).data;
+    assert.equal(prev.ready, 2);
+    assert.equal(app.jobs.list().filter(j => j.kind === 'ingest' && j.params.attach?.id === data.id).length, 1, 'the rest is read once, in the background');
+
+    const undo = await POST(`/api/attach/${data.id}/undo`);
+    assert.deepEqual(undo.data, { concepts: 2, questions: 2 });
+    const kb = (await GET('/api/kb')).data;
+    assert.ok(study.result.concepts.every(c => kb.concept_state[c].archived));
+    assert.deepEqual(kb.errors, []);
+    assert.equal((await POST('/api/session/preview', { filters: { concepts: study.result.concepts } })).data.ready, 0);
+    assert.equal((await POST('/api/attach/nope/undo')).status, 404);
+    assert.equal((await POST('/api/attach', { items: [{ url: 'file:///etc/passwd' }] })).status, 400);
+  });
+
+  test('an attachment with any warning waits for the learner', async () => {
+    const { data } = await POST('/api/attach', { items: [{ text: '# Kites\n\nKites fly.' }], request: 'messy', once: true });
+    await app.jobs.idle();
+    const { result } = app.jobs.list().find(j => j.kind === 'study' && j.params.attach.id === data.id);
+    assert.equal(result.approved, false);
+    assert.match(result.check.join(), /cites none/);
+    assert.ok(!(await GET('/api/kb')).data.concepts.some(c => c.id === 'kites.core-idea'));
+    const ok = await POST(`/api/drafts/${result.draft_id}/approve`, {});
+    assert.equal(ok.status, 200, JSON.stringify(ok.data));
+    const kb = (await GET('/api/kb')).data;
+    assert.ok(kb.concept_state['kites.core-idea'].archived, 'just this once: kept out of daily review');
+    assert.equal((await POST('/api/session/preview', { filters: { concepts: ok.data.concepts } })).data.ready, 2, 'but still there by name');
+  });
+
   test('related sources are ingested together in one call', async () => {
     for (const title of ['Gadget Guide', 'Gadget FAQ']) await POST('/api/sources', { kind: 'text', title, text: `# ${title}\n\nGadgets.` });
     await app.jobs.idle();

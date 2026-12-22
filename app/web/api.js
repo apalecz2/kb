@@ -48,6 +48,8 @@ export const api = {
   // A quiz: { scope, size, mix, filters }. Previewing changes nothing, so the overview stays cached.
   preview: quiz => request('POST', '/api/session/preview', quiz, {}, true),
   startSession: quiz => post('/api/sessions', quiz),
+  attach: body => post('/api/attach', body),
+  undoAttachment: id => post(`/api/attach/${encodeURIComponent(id)}/undo`),
   compose: text => post('/api/compose', { request: text }),
   learner: topic => get(`/api/learner?${q({ topic })}`),
   endSession: id => post(`/api/sessions/${encodeURIComponent(id)}/end`),

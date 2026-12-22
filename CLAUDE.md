@@ -2,7 +2,7 @@
 
 This folder is a personal study knowledge base. It is read by Claude Code sessions (ingesting
 material, writing questions by hand) and by the `claude -p` runs the server starts (`ingest`,
-`plan`, `generate`, `review`). Those runs are read-only and return structured output; the server
+`plan`, `generate`, `compose`, `tutor`, `review`). Those runs are read-only and return structured output; the server
 validates it and writes the files. The prompt templates in `app/prompts/` hold per-task detail;
 these rules apply everywhere.
 
@@ -12,12 +12,12 @@ these rules apply everywhere.
 | --- | --- | --- |
 | `sources/<id>/` | Originals as retrieved (PDF, page HTML, transcript...) plus extracted text | The server (Library page). Never edit. |
 | `sources.json` | Source registry: id, kind, title, origin, version, trust, files, plan, ingests | The server |
-| `notes/<topic>/<subtopic>.md` | Markdown notes, frontmatter lists concept IDs and sources | Approved ingest drafts, Claude Code |
-| `concepts.json` | Concept registry: id, title, topic, related[], note, sources[] | Approved ingest drafts, Claude Code |
+| `notes/<topic>/<subtopic>.md` | Markdown notes, frontmatter lists concept IDs and sources | Ingest drafts once approved or auto-added, Claude Code |
+| `concepts.json` | Concept registry: id, title, topic, related[], note, sources[] | Ingest drafts once approved or auto-added, Claude Code |
 | `questions/pool.jsonl` | One question per line | The server (`generate`), Claude Code (append only) |
 | `log/attempts.jsonl` | Append-only event log | The server only |
 | `log/jobs.jsonl` | Record of finished background jobs | The server only |
-| `drafts/` | Ingest drafts awaiting approval | The server only |
+| `drafts/` | Ingest drafts, waiting or already added | The server only |
 | `derived/learner/` | What the learner knows, per topic, for you to read. See "Where to look" | The server only |
 | `derived/` | Rebuilt from the log; safe to delete | The server only |
 | `config.json` | Settings | The Settings page, or by hand |
@@ -131,8 +131,17 @@ choose one with these rules, which the server partly enforces:
 
 ## Ingesting material
 
-Normally done from the Library page: add the source, optionally plan it into parts, ingest, then
-review and approve the draft. In a Claude Code session, follow the same steps by hand:
+There are two ways in:
+
+- **Attached on the Study page:** the server fetches it, one `claude -p` run writes the notes and the
+  first questions, and the result is added without the learner reading it, but only if validation
+  finds no errors and no warnings. Otherwise it waits as a draft. Undo archives the new concepts and
+  retires their questions; notes and concept IDs stay. "Just this once" archives the new concepts, so
+  they stay out of daily review but can still be quizzed by name.
+- **Added on the Library page:** add the source, optionally plan it into parts, ingest, then review
+  and approve the draft. Best for books and documentation sets.
+
+In a Claude Code session, follow the same steps by hand:
 
 1. Add the original to `sources/<id>/` and register it in `sources.json` (or add it from the
    Library page, which does both).

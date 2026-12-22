@@ -163,10 +163,10 @@ async function showLearner(topic) {
 function dueTable() {
   const rows = Object.entries(kb.stats.topics).filter(([, s]) => !s.archived).sort(([a], [b]) => a.localeCompare(b));
   if (!rows.length) return '<p class="muted">Nothing to quiz yet.</p>';
-  return `<table class="plain"><thead><tr><th>Topic</th><th>Readiness</th><th class="num">Due today</th><th class="num" title="Questions that can be asked now">Questions</th><th></th></tr></thead><tbody>
+  return `<div class="table-scroll"><table class="plain"><thead><tr><th>Topic</th><th>Readiness</th><th class="num">Due today</th><th class="num" title="Questions that can be asked now">Questions</th><th></th></tr></thead><tbody>
     ${rows.map(([t, s]) => `<tr><td><button class="link" data-learner="${h(t)}" title="What Claude knows about you here">${h(t)}</button>${s.priority !== 'normal' ? ` <span class="chip">${h(s.priority)}</span>` : ''}</td><td>${readyBar(s.labels)}</td><td class="num">${s.due_today}</td>
       <td class="num">${kb.supply[t]?.ready ?? 0}</td><td class="num"><a href="quiz.html?scope=${encodeURIComponent('topic:' + t)}">quiz</a></td></tr>`).join('')}
-  </tbody></table>`;
+  </tbody></table></div>`;
 }
 
 function pendingTile() {
