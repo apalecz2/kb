@@ -37,6 +37,9 @@
         "minLength": 1
       }
     },
+    "style": {
+      "enum": ["interview", "learn"]
+    },
     "difficulty": {
       "type": "integer",
       "minimum": 1,

@@ -22,6 +22,7 @@ process.stdin.on('end', async () => {
   const props = schema.properties ?? {};
   let out;
   if (props.results) out = review();
+  else if (props.mix) out = compose();
   else if (props.questions) out = generate();
   else if (props.parts) out = plan();
   else if (props.notes) out = ingest();
@@ -67,6 +68,14 @@ function generate() {
     qs.push({ type: 'cloze', concepts: [id], difficulty: 1, prompt: 'Fill in the blank.', text: `Rewrite of ${f}: the ___ ${Math.random()}.`, accept: ['thing'], explanation: 'Because.', source: note, replaces: f });
   }
   return { questions: qs };
+}
+
+/** Picks the concepts whose id or title contains a word of the request, plus one id that doesn't exist. */
+function compose() {
+  const request = prompt.match(/The request \(the learner's words\):\n\n(.*)/)[1].toLowerCase();
+  const words = request.split(/\W+/).filter(w => w.length > 2);
+  const concepts = [...prompt.matchAll(/^- `([^`]+)` (.*?) \(/gm)].filter(m => words.some(w => `${m[1]} ${m[2]}`.toLowerCase().includes(w))).map(m => m[1]);
+  return { title: 'A quiz', concepts: concepts.length ? [...concepts, 'made.up'] : [], sources: ['made-up'], style: /learn/.test(request) ? 'learn' : 'interview', types: [], size: 4, mix: 'balanced', reason: concepts.length ? 'Because you asked.' : 'Nothing on that yet.' };
 }
 
 function plan() {

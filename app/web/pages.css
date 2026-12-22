@@ -2,6 +2,19 @@
 
 body[data-page="quiz"] {
   .form-grid select { max-width: 420px; }
+  #ask { margin-bottom: 20px; }
+  .ask-box { border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); padding: 10px 12px; }
+  .ask-box:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .ask-box textarea { width: 100%; border: 0; background: none; padding: 0; resize: vertical; outline: none; font-size: 1.05rem; }
+  .shortcuts { margin-top: 10px; }
+  .shortcuts button { border-radius: 99px; padding: 5px 12px; font-size: 0.88rem; }
+  #size { width: 90px; }
+  #options, #based-on { margin-bottom: 14px; }
+  #options .form-grid { margin-top: 10px; }
+  #options .label { color: var(--ink-2); font-size: 0.9rem; }
+  #based-on fieldset { border: 0; padding: 0; margin: 0; }
+  .source-list { display: grid; gap: 6px; }
+  .source-list label, #types label { color: var(--ink); display: flex; gap: 8px; align-items: baseline; }
   .q-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
   .q-prompt { font-size: 1.08rem; margin-bottom: 18px; }
   .q-prompt p:last-child { margin-bottom: 0; }
@@ -46,6 +59,12 @@ body[data-page="quiz"] {
     --grid:#2c2c2a; --axis:#383835; --empty:#262624; --untested:#6e6c66; }
 
 body[data-page="dashboard"] {
+  .ready-bar { display: flex; gap: 2px; height: 10px; min-width: 90px; max-width: 220px; }
+  .ready-bar i { border-radius: 2px; }
+  .ready-key { margin-right: 14px; white-space: nowrap; }
+  .ready-key i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+  .r-ready { background: var(--good); } .r-solid { background: var(--s1); } .r-rusty { background: var(--s4); } .r-gap { background: var(--bad); } .r-new { background: var(--untested); }
+  .learner-file { max-height: 60vh; overflow: auto; border-top: 1px solid var(--line); padding-top: 10px; }
   .tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
   .tile { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
   .tile .label { font-size: 0.8rem; color: var(--muted); }

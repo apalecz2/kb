@@ -23,6 +23,9 @@ them, including across topics:
 
 {{CONCEPTS}}
 
+`derived/learner/INDEX.md` says what the learner already knows well and where they are weak. Use it to
+decide what deserves detail, never as a source of facts.
+
 {{NOTES_INTRO}} Read the ones that overlap with the sources
 before writing. Your job is to add what they do not already say, not to restate it: if a source
 only repeats an existing note, write nothing for that part; if it adds detail to an existing

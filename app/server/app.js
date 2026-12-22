@@ -7,6 +7,7 @@ import { Router, EventHub, createHttpServer } from './http.js';
 import { runClaude } from './claude.js';
 import { review } from './tasks/review.js';
 import { tutor } from './tasks/tutor.js';
+import { compose } from './tasks/compose.js';
 import { generate } from './tasks/generate.js';
 import { ingest, plan } from './tasks/ingest.js';
 import { acquire } from './sources/acquire.js';
@@ -43,14 +44,15 @@ export async function createApp({ root, token = null, claude = runClaude }) {
   const env = { store, claude: withLimits, jobs };
   const titleOf = {
     review: p => (p.disputes ? 'Re-grade a disputed answer' : p.since ? `Re-grade written answers since ${p.since.slice(0, 10)}` : 'Grade pending answers'),
-    generate: p => `Generate ${p.n ?? ''} questions for ${p.topic}${p.source ? ` from ${p.source}` : ''}`.replace('  ', ' '),
+    generate: p => `Generate ${p.n ?? ''} questions for ${p.topic ?? p.title ?? 'a quiz'}${p.source ? ` from ${p.source}` : ''}`.replace('  ', ' '),
     ingest: p => `${p.revise ? 'Revise draft' : 'Ingest'} ${(p.source_ids ?? [p.source_id]).join(' + ')}${p.part ? ` (${p.part})` : ''}`,
     plan: p => `Plan parts for ${p.source_id}`,
     acquire: p => `Add ${p.kind} source${p.title ? ` "${p.title}"` : ''}`,
   };
-  // The learner is waiting on these two, so they have their own lane: a long generate or ingest can't hold them up.
+  // The learner is waiting on these, so they have their own lane: a long generate or ingest can't hold them up.
   jobs.register('review', { lane: 'live', title: titleOf.review, run: ctx => review(ctx, env) });
   jobs.register('tutor', { lane: 'live', title: () => 'Tutor a missed answer', run: ctx => tutor(ctx, env) });
+  jobs.register('compose', { lane: 'live', title: () => 'Plan a quiz', run: ctx => compose(ctx, env) });
   jobs.register('generate', { lane: 'claude', title: titleOf.generate, run: ctx => generate(ctx, env) });
   jobs.register('ingest', { lane: 'claude', title: titleOf.ingest, run: ctx => ingest(ctx, env) });
   jobs.register('plan', { lane: 'claude', title: titleOf.plan, run: ctx => plan(ctx, env) });
@@ -84,6 +86,7 @@ export async function createApp({ root, token = null, claude = runClaude }) {
       const closed = new Promise(r => server.close(r));
       server.closeAllConnections?.(); // keep-alive connections would hold close() open
       await closed;
+      await store.derivedReady();
     },
   };
 }

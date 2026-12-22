@@ -187,7 +187,7 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); tex
 .turn p:last-child { margin-bottom: 0; }
 .turn.tutor { background: var(--accent-wash); }
 .turn.learner { background: var(--surface-2); justify-self: end; }
-.turn .spinner { display: inline-block; vertical-align: middle; }
+.spinner.inline, .turn .spinner { display: inline-block; vertical-align: middle; }
 .chat-form { margin-top: 8px; flex-wrap: nowrap; }
 .chat-form input { flex: 1; min-width: 0; }
 .fold { border-top: 1px solid var(--line); padding: 8px 0; }

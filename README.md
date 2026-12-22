@@ -226,7 +226,7 @@ A source can be removed only while nothing refers to it.
 
 - **Library → Topics** lists each topic's concepts, active questions, questions *ready* (not seen
   in the last `unseen_days`) and flagged questions, with a **Generate** button.
-- The quiz start screen offers the same button when a session would come up short.
+- The quiz card on Study offers **Write N more first** when a quiz would come up short.
 - After approving a draft, if you asked for it.
 
 Claude reads the topic's notes (read-only) and writes questions in the configured type mix,
@@ -243,6 +243,19 @@ values and source wording, unless the notes stress them as practically important
 under "What to ask" in `CLAUDE.md`, and generate checks every question against them before
 returning it. Questions written before this rule may still be trivia; flag them, and the next
 generate run for the topic rewrites them.
+
+A quiz can also ask for **learning** questions (Options → Style). Those check that you took in the
+main ideas of something you read, rather than preparing you to discuss it. They carry
+`"style": "learn"` and are left out of interview-style quizzes.
+
+### What Claude knows about you
+
+After every change the server rewrites `derived/learner/`: `INDEX.md` (every topic, how ready you
+are, your sources, where to look) and one file per topic (for each concept: readiness, predicted
+recall, what you've missed, every question already asked and how it went). They are worked out from
+the log, without Claude. Claude reads them when it plans a quiz, writes questions or ingests a
+source, and `CLAUDE.md` points every other session at them. To check what they say, click a topic on
+the Progress page.
 
 ### Automatic top-up and rewrites
 
@@ -268,31 +281,38 @@ off in **Settings**.
 
 ### Start screen
 
-- **Claude graded N answers since last time**: open it to read them. Misses come back as fix cards
-  anyway, so you don't have to.
-- **Scope**:
-  - *All topics*: interleaved.
-  - *One topic*: includes subtopics.
-  - *One concept + related*: the concept and its graph neighbours.
-  - *One source*: questions grounded in that source.
-  - *Recently added*: concepts from sources ingested in the last 3, 7, 14 or 30 days.
-- **Mix** (see [How a session is chosen](#how-a-session-is-chosen)):
-  - *Balanced: new and due* (the default).
-  - *New material first*.
-  - *Reviews only*.
-- **Questions**: session size (`session_size`).
+Type what you want to study, or use a shortcut:
+
+- **The box**: "git interview prep, 10 questions" or "check I understood the Scrum guide". Claude
+  picks the concepts and settings and shows them as a card. Nothing starts until you press Start.
+- **Daily review**: everything that is due, some new material and your open gaps. This is what the
+  page shows first. The shortcuts (**Fix gaps**, **New material**, your recent topics) never wait
+  for Claude.
+
+The card shows what the quiz is made of:
+
 - **What you'll get**, in one sentence ("2 fixes, 5 due, 3 new"). **Why these?** opens the full
   breakdown: how many of each were available, what limited the choice, and every concept with the
   reason it was picked.
+- **Based on**: the sources behind the questions. Untick one and its questions are left out.
+- **Options**: what it covers (everything, a topic, a source, one concept with its neighbours,
+  recently added), number of questions, style, mix, level and question types.
+- **Write N more first** appears when there are too few questions. Claude writes them for exactly
+  this quiz, using what you keep missing.
+
+Concepts you asked for by request are asked even when they aren't due, and the daily limit on new
+concepts doesn't apply to them.
+
+- **Claude graded N answers since last time**: open it to read them. Misses come back as fix cards
+  anyway, so you don't have to.
 - After a week or more away you get a "Welcome back" and one normal session, not a backlog count.
 
-  If the session would be short, there's a button to generate more.
 Each question shows the same reason above the prompt, e.g. "Why this question: Due yesterday ·
 predicted recall 87%" or "New concept · added 5 days ago from Bash and Cron Notes".
 
-Pages accept a scope and mix in the URL, e.g. `quiz.html?scope=topic:networking/dns`,
-`?scope=concept:dns.ttl`, `?scope=source:ddia&mix=new` or `?scope=recent:7`. The dashboard and
-Library link this way.
+Study accepts a scope and mix in the URL, e.g. `quiz.html?scope=topic:networking/dns`,
+`?scope=concept:dns.ttl`, `?scope=source:ddia&mix=new` or `?scope=recent:7`. Progress and Library
+link this way.
 
 ### How a session is chosen
 
@@ -420,8 +440,8 @@ You practise the gap, not the essay.
   topics* sessions, due counts and automatic top-ups, and listed under "archived topics".
   Their history is kept, you can still quiz one by choosing it directly, and **Unarchive** brings
   it back. A topic whose concepts are all mastered gets a **mastered** tag as a hint.
-- **✓ I know this** on a question (or in the dashboard's concept panel) archives just that
-  concept, with an Undo. Unarchive it from the dashboard's concept panel.
+- **✓ I know this** on a question (or in the concept panel on Progress) archives just that
+  concept, with an Undo. Unarchive it from that panel.
 
 These settings live in `focus.json`.
 
@@ -478,11 +498,13 @@ question tests, its share of the key points gives a result:
 So a correct guess still comes back soon. A concept counts as *mastered* once its stability
 reaches `mastered_stability_days`.
 
-## Dashboard
+## Progress
 
 | Panel | Shows |
 | --- | --- |
 | Header | Current and best streak with banked freezes, today's answers against the streak threshold (or the repair target), due today and due now, new concepts started today against the daily limit and how many aren't started, pending reviews (with **Grade now**) |
+| Topics | How much of each topic is interview-ready, solid, rusty, a gap or new, what is due, and how many questions can be asked. Click a topic to see what Claude knows about you there |
+| Recently added | Concepts from sources ingested in the last 30 days, and how many you've started |
 | Activity | Heatmap of answers per day for the last 12 months |
 | Accuracy | Weekly average score per topic (final grades only), with a table view |
 | Topic mastery | Per topic: how many concepts you've started, how many are new, learning and mastered, and average recall of the started ones (a topic you've barely started can still show high recall) |
@@ -491,7 +513,7 @@ reaches `mastered_stability_days`.
 | Concept graph | Concepts grouped by topic and linked by `related`. Colour is recall, size is attempts, grey is untested. Click a concept for its history and to quiz it with its neighbours |
 
 A day counts toward the streak once you've answered `streak_threshold` questions (local time).
-The dashboard updates itself when grading finishes.
+The page updates itself when grading finishes.
 
 Notes open in a built-in viewer at the right heading. Citations link to their source, and chips
 let you quiz each concept.
@@ -503,7 +525,7 @@ Missing a day doesn't have to end a streak:
 - **Repair:** if a day falls short, answer more than the threshold on the next 2 days
   (`streak.repair_window_days`). The extra answers fill in the missed day's shortfall. Say the
   threshold is 10 and you did 3 yesterday: answer 17 today (10 for today, plus the 7 missing) and
-  yesterday counts again. A banner on the quiz and dashboard pages says how many more you need,
+  yesterday counts again. A banner on Study and Progress says how many more you need,
   and the Today tile shows the repair target.
 - **Freezes:** every 7 streak days (`streak.freeze_every`) earns a freeze, up to 2 banked
   (`streak.max_freezes`). A missed day you don't repair in time uses one automatically. The streak
@@ -688,7 +710,8 @@ kb/
   log/attempts.jsonl   attempts, reviews, flags, retirements, append only
   log/jobs.jsonl       finished background jobs
   drafts/              ingest drafts awaiting approval
-  derived/             state.json and stats.json, rebuilt from the log; safe to delete
+  derived/             learner/ (what Claude reads about you), state.json and stats.json,
+                       rebuilt from the log; safe to delete
   app/
     cli.js             entry point
     core/              pure logic shared by server and browser: grading, FSRS scheduling,

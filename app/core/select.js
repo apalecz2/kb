@@ -12,6 +12,22 @@ export const SCOPE_KINDS = ['topic', 'concept', 'source', 'recent'];
  * asks no new concepts.
  */
 export const MIXES = ['balanced', 'new', 'review'];
+export const TYPES = ['mc', 'cloze', 'short', 'long'];
+/** What questions are for: talking about it in an interview, or learning and checking the material. */
+export const STYLES = ['interview', 'learn'];
+
+/**
+ * Narrows a session further than its scope. Every field is optional; an empty list means "any".
+ * { concepts: ids named outright (archived ones included), sources: ids, style, types, difficulty }
+ */
+export function questionFits(q, f) {
+  if (!f) return true;
+  if (f.sources?.length && !f.sources.some(id => questionFromSource(q, id))) return false;
+  if (f.types?.length && !f.types.includes(q.type)) return false;
+  if (f.difficulty && q.difficulty !== f.difficulty) return false;
+  return f.style !== 'interview' || q.style !== 'learn'; // for learning, either kind is useful
+}
+
 /** Defaults for config.session. */
 export const SESSION_DEFAULTS = { new_share: 0.4, new_per_day: 20, new_order: 'recent', review_ahead: true };
 
@@ -132,7 +148,8 @@ export function isEligible(q, state, config, now = new Date(), drills = null) {
  * Concepts a session draws from: the scope, minus archived content the learner didn't ask for
  * by name (see core/focus.js).
  */
-export function activeConceptsInScope(scope, concepts, questions = [], focusDoc = null, state = null, now = new Date()) {
+export function activeConceptsInScope(scope, concepts, questions = [], focusDoc = null, state = null, now = new Date(), filters = null) {
+  if (filters?.concepts) { const index = conceptIndex(concepts); return [...new Set(filters.concepts.map(id => index.resolve(id)).filter(Boolean))]; }
   const ids = conceptsInScope(scope, concepts, questions, state, now);
   if (!focusDoc) return ids;
   const focus = makeFocus(focusDoc, concepts);
@@ -222,14 +239,14 @@ const QUICK = ['mc', 'cloze'];
  * @returns {{ items: [{question_id, concept_id, reason, topic, pass, detail}], shortage: {topic: count},
  *   scopeSize: number, plan: object, fixes: Array }}  plan: the counts and limits behind the choice, for display.
  */
-export function buildSession({ scope, size, mix = 'balanced', concepts, questions, state, config, now = new Date(), random = Math.random, focus: focusDoc = null }) {
+export function buildSession({ scope, size, mix = 'balanced', filters = null, concepts, questions, state, config, now = new Date(), random = Math.random, focus: focusDoc = null }) {
   mix = parseMix(mix);
   const opts = sessionSettings(config);
   const index = conceptIndex(concepts);
   const focus = makeFocus(focusDoc, concepts);
-  const inScope = activeConceptsInScope(scope, concepts, questions, focusDoc, state, now);
+  const inScope = activeConceptsInScope(scope, concepts, questions, focusDoc, state, now, filters);
   const drills = openDrills(questions, state);
-  let active = activeQuestions(questions, state);
+  let active = activeQuestions(questions, state).filter(q => questionFits(q, filters));
   if (scope.kind === 'source') active = active.filter(q => questionFromSource(q, scope.value));
 
   const byQuestion = new Map(active.map(q => [q.id, q]));
@@ -284,10 +301,12 @@ export function buildSession({ scope, size, mix = 'balanced', concepts, question
   // Higher-priority topics get a bigger share of each group (3 : 2 : 1 for high : normal : low).
   const tag = (ids, reason) => weightedMerge(ids, id => focus.weightOf(id)).map(id => [id, reason]);
   const F = tag(followup, 'followup'), D = tag(due, 'due'), N = tag(fresh, 'new');
-  const A = opts.review_ahead ? tag(ahead, 'ahead') : [];
+  // Concepts the learner asked for are the point of the quiz: no daily limit, due or not.
+  const named = !!filters?.concepts;
+  const A = opts.review_ahead || named ? tag(ahead, 'ahead') : [];
 
   const introduced = newToday(state, now);
-  const perDay = opts.new_per_day > 0 ? opts.new_per_day : Infinity;
+  const perDay = opts.new_per_day > 0 && !named ? opts.new_per_day : Infinity;
   const newLeft = Math.max(0, perDay - introduced);
   let ranked, newTarget = null;
   if (mix === 'review') ranked = [...F, ...D, ...A];
@@ -302,8 +321,9 @@ export function buildSession({ scope, size, mix = 'balanced', concepts, question
   const qJitter = new Map();
   const qj = q => qJitter.get(q.id) ?? qJitter.set(q.id, random()).get(q.id);
   const picked = [], usedQ = new Set();
+  // Long answers take minutes each, so they stay few unless asked for.
+  let longLeft = filters?.types?.includes('long') ? Infinity : Math.max(1, Math.floor(size * LONG_SHARE));
   // Asked for one concept by name: then practising it is the point.
-  let longLeft = Math.max(1, Math.floor(size * LONG_SHARE)); // each takes minutes
   let missedLeft = scope.kind === 'concept' ? Infinity : Math.max(1, Math.floor(size * MISSED_SHARE));
   // One question per concept per pass, in rank order. Later passes give concepts a second
   // (third, ...) question only while the session is still short and unused questions remain.
@@ -318,7 +338,8 @@ export function buildSession({ scope, size, mix = 'balanced', concepts, question
       const gap = q => (openFollowup(q) ? 0 : 1);
       const rung = LADDER[s?.stuck ? 'weak' : s?.label] ?? LADDER.weak;
       const ease = q => rung[q.type];
-      options.sort((a, b) => (gap(a) - gap(b)) || (ease(a) - ease(b)) || (lastSeen(state, a) - lastSeen(state, b)) || (qj(a) - qj(b)));
+      const offStyle = q => (filters?.style === 'learn' && q.style !== 'learn' ? 1 : 0);
+      options.sort((a, b) => (gap(a) - gap(b)) || (offStyle(a) - offStyle(b)) || (ease(a) - ease(b)) || (lastSeen(state, a) - lastSeen(state, b)) || (qj(a) - qj(b)));
       const q = options[0];
       if (q.type === 'long') longLeft--;
       usedQ.add(q.id);
@@ -354,7 +375,7 @@ export function buildSession({ scope, size, mix = 'balanced', concepts, question
     new_left: Number.isFinite(newLeft) ? newLeft : null,
     new_share: opts.new_share,
     new_order: opts.new_order,
-    review_ahead: !!opts.review_ahead,
+    review_ahead: !!opts.review_ahead || named,
   };
   return { items, shortage, scopeSize: inScope.length, plan, fixes: openFixes(inScope, state) };
 }

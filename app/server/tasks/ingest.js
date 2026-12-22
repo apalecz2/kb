@@ -6,6 +6,7 @@ import { inTopic, isoLocal } from '../../core/util.js';
 import { noteInfo } from '../../core/markdown.js';
 import { topicErrors, topicSummary, AREAS } from '../../core/topics.js';
 import { loadPrompt } from '../store.js';
+import { LEARNER_DIR, LEARNER_INDEX } from '../../core/learner.js';
 import { mergeDraft, draftPath, setDraftStatus } from '../drafts.js';
 
 
@@ -61,7 +62,7 @@ const fill = (template, fields) => Object.entries(fields).reduce((t, [k, v]) => 
 function readOnly(...sourceIds) {
   return {
     tools: ['Read', 'Glob', 'Grep'],
-    allowed: [...sourceIds.flatMap(id => [`Read(./sources/${id}/**)`, `Glob(./sources/${id}/**)`, `Grep(./sources/${id}/**)`]), 'Read(./notes/**)', 'Glob(./notes/**)', 'Grep(./notes/**)'],
+    allowed: [...sourceIds.flatMap(id => [`Read(./sources/${id}/**)`, `Glob(./sources/${id}/**)`, `Grep(./sources/${id}/**)`]), 'Read(./notes/**)', 'Glob(./notes/**)', 'Grep(./notes/**)', `Read(./${LEARNER_DIR}/**)`],
   };
 }
 
@@ -120,6 +121,8 @@ export const ingestSourceIds = p => [...new Set(p.source_ids ?? [p.source_id])].
  */
 export async function ingest(ctx, { store, claude }) {
   const p = ctx.params;
+  await store.snapshot(); // brings derived/learner/ up to date
+  await store.derivedReady();
   let files = await store.files();
   const ids = ingestSourceIds(p);
   if (!ids.length) throw new Error('Choose at least one source');
@@ -172,7 +175,7 @@ export async function ingest(ctx, { store, claude }) {
   let output = null, merged = null, prompt = base, model = null;
   for (const tryNo of [1, 2]) {
     ctx.progress(tryNo === 1 ? `Reading ${multi ? `${sources.length} sources` : s.title}${focus ? ` (${part?.label ?? 'focus'})` : ''}` : 'Fixing problems in the draft');
-    const out = await claude({ prompt, schema: INGEST_OUT, cwd: store.repo.root, ...readOnly(...ids), files: [...sources.flatMap(readable), ...files.notes.keys()], model: files.config.ingest?.model ?? null, signal: ctx.signal, onProgress: x => ctx.log(x.text) });
+    const out = await claude({ prompt, schema: INGEST_OUT, cwd: store.repo.root, ...readOnly(...ids), files: [...sources.flatMap(readable), ...files.notes.keys(), LEARNER_INDEX], model: files.config.ingest?.model ?? null, signal: ctx.signal, onProgress: x => ctx.log(x.text) });
     ctx.cost(out.cost_usd, out.tokens);
     model = out.model;
     output = out.payload;

@@ -5,6 +5,7 @@ import { normalizeAnswer, inTopic, isoLocal } from '../../core/util.js';
 import { sectionOf, citations } from '../../core/markdown.js';
 import { loadPrompt, loadSchemas } from '../store.js';
 import { PATHS } from '../repo.js';
+import { learnerPath, LEARNER_INDEX, LEARNER_DIR } from '../../core/learner.js';
 
 const GEN_ITEM = {
   type: 'object',
@@ -27,6 +28,11 @@ const GEN_ITEM = {
 };
 export const GEN_OUT = { type: 'object', required: ['questions'], properties: { questions: { type: 'array', items: GEN_ITEM } } };
 const QUESTION_FIELDS = ['type', 'concepts', 'difficulty', 'prompt', 'explanation', 'source', 'options', 'answer', 'text', 'accept', 'key_points', 'model_answer'];
+
+const STYLE_TEXT = {
+  interview: 'Follow "What to ask" in CLAUDE.md: ask what an interviewer, or a senior colleague, would care\nthat someone understands. Favour why, when, trade-offs, what goes wrong and realistic scenarios\nover definitions.',
+  learn: 'These questions are for learning the material, not for an interview. Follow "Questions for learning"\nin CLAUDE.md: check that the learner understood the main ideas and can recall and connect them.',
+};
 
 /** Split n across types by the configured mix (largest remainder). */
 export function typeCounts(n, mix = {}) {
@@ -78,18 +84,25 @@ export function sourcesFor(q, snap) {
 const promptText = q => (q.type === 'cloze' ? q.text : q.prompt) ?? '';
 
 /**
- * params: { topic, n?, source? }
+ * params: { topic, n?, source? }, or for one quiz { concepts, n, sources?, style?, types?, request? }:
+ * `request` is what the learner typed, so the questions can lean the way they asked.
  */
 export async function generate(ctx, { store, claude }, { dryRun = false } = {}) {
   const snap = await store.snapshot({ fresh: true });
-  const topic = String(ctx.params.topic ?? '').replace(/^\/+|\/+$/g, '');
-  const sourceId = ctx.params.source ?? null;
-  const concepts = snap.concepts.filter(c => inTopic(c.topic, topic));
+  await store.derivedReady();
+  const named = ctx.params.concepts ? new Set(ctx.params.concepts) : null;
+  const sourceIds = ctx.params.sources ?? (ctx.params.source ? [ctx.params.source] : []);
+  const style = ctx.params.style === 'learn' ? 'learn' : 'interview';
+  const asked = String(ctx.params.topic ?? '').replace(/^\/+|\/+$/g, '');
+  const concepts = snap.concepts.filter(c => (named ? named.has(c.id) : inTopic(c.topic, asked)));
+  const topicList = [...new Set(concepts.map(c => c.topic))].sort();
+  const topic = named ? topicList.join(', ') : asked;
   if (!concepts.length) {
     const known = [...new Set(snap.concepts.map(c => c.topic))].sort();
     throw new Error(`No concepts in topic "${topic}". Known topics: ${known.join(', ') || '(none)'}`);
   }
-  if (sourceId && !snap.sources.some(s => s.id === sourceId)) throw new Error(`Unknown source "${sourceId}"`);
+  const unknown = sourceIds.find(id => !snap.sources.some(s => s.id === id));
+  if (unknown) throw new Error(`Unknown source "${unknown}"`);
   const n = ctx.params.n ?? snap.config.generate?.default_n ?? 20;
   const ids = new Set(concepts.map(c => c.id));
   const resolve = c => snap.index.resolve(c);
@@ -105,10 +118,10 @@ export async function generate(ctx, { store, claude }, { dryRun = false } = {}) 
   for (const e of snap.events) if (e.type === 'flag') (flagsBy.get(e.question_id) ?? flagsBy.set(e.question_id, []).get(e.question_id)).push(e);
 
   const notePaths = [...new Set([...concepts.map(c => c.note.split('#')[0]),
-    ...[...snap.notes.keys()].filter(p => inTopic(p.replace(/^notes\//, '').replace(/\.md$/, ''), topic))])].sort();
+    ...(named ? [] : [...snap.notes.keys()]).filter(p => inTopic(p.replace(/^notes\//, '').replace(/\.md$/, ''), topic))])].sort();
   const conceptLines = concepts.map(c => `- \`${c.id}\`: ${c.title} (${count[c.id]} question${count[c.id] === 1 ? '' : 's'}; note ${c.note}; related: ${c.related.join(', ') || 'none'})`).join('\n');
   const existing = active.map(q => `- [${q.type}] ${promptText(q)}`).join('\n') || '(none)';
-  const counts = typeCounts(n, snap.config.generate?.type_mix);
+  const counts = typeCounts(n, ctx.params.types?.length ? Object.fromEntries(ctx.params.types.map(t => [t, 1])) : snap.config.generate?.type_mix);
   const mix = Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(', ');
   const flaggedText = flagged.length ? 'Also rewrite each of these flagged questions, fixing the problem described. Return each rewrite as an extra question (in addition to the new ones) with `replaces` set to the flagged ID:\n\n' +
     flagged.map(q => {
@@ -116,25 +129,29 @@ export async function generate(ctx, { store, claude }, { dryRun = false } = {}) 
       const body = Object.fromEntries(QUESTION_FIELDS.filter(k => k in q).map(k => [k, q[k]]));
       return `### ${q.id} (flagged: ${reasons})\n\`\`\`json\n${JSON.stringify(body, null, 2)}\n\`\`\``;
     }).join('\n\n') : '';
-  const sourceText = sourceId ? `Only write questions answerable from material the notes cite to the source \`${sourceId}\` (citations like [@${sourceId} ...]). Cite as \`source\` a section that carries that citation. Skip concepts that have no such material.` : '';
+  const sourceText = sourceIds.length ? `Only write questions answerable from material the notes cite to ${sourceIds.map(id => `\`${id}\``).join(' or ')} (citations like [@${sourceIds[0]} ...]). Cite as \`source\` a section that carries such a citation. Skip concepts that have no such material.` : '';
+  const requestText = ctx.params.request ? `The learner asked for this quiz in these words; lean the questions that way, within the rules:\n\n> ${ctx.params.request.replace(/\n/g, '\n> ')}` : '';
 
   const prompt = (await loadPrompt('generate'))
     .replace('{{TOPIC}}', topic)
-    .replace('{{NOTES}}', notePaths.map(p => `- ${p.replace(/^notes\//, '')}`).join('\n'))
+    .replace('{{NOTES}}', notePaths.map(p => `- ${p}`).join('\n'))
     .replace('{{CONCEPTS}}', conceptLines)
     .replace('{{N}}', String(n))
     .replace('{{MIX}}', mix)
-    .replace('{{EXISTING}}', existing)
+    .replace('{{LEARNER}}', () => [LEARNER_INDEX, ...topicList.map(learnerPath)].map(p => `- ${p}`).join('\n'))
+    .replace('{{STYLE}}', () => STYLE_TEXT[style])
+    .replace('{{REQUEST}}', () => requestText)
+    .replace('{{EXISTING}}', () => existing)
     .replace('{{SOURCE}}', sourceText)
     .replace('{{FLAGGED}}', flaggedText);
 
-  ctx.log(`Topic ${topic}: ${concepts.length} concepts, ${active.length - flagged.length} active questions, ${flagged.length} flagged. Asking for ${n} (${mix})${flagged.length ? ` + ${flagged.length} rewrite(s)` : ''}${sourceId ? `, from source ${sourceId}` : ''}.`);
+  ctx.log(`Topic ${topic}: ${concepts.length} concepts, ${active.length - flagged.length} active questions, ${flagged.length} flagged. Asking for ${n} (${mix})${flagged.length ? ` + ${flagged.length} rewrite(s)` : ''}${sourceIds.length ? `, from ${sourceIds.join(', ')}` : ''}.`);
   if (dryRun) return { summary: 'Dry run', result: { prompt } };
 
   ctx.progress(`Writing ${n} question${n === 1 ? '' : 's'} for ${topic}`);
   const out = await claude({
-    prompt, schema: GEN_OUT, cwd: store.repo.abs(PATHS.notes), tools: ['Read', 'Glob', 'Grep'],
-    allowed: ['Read(./**)', 'Glob(./**)', 'Grep(./**)'], files: [...snap.notes.keys()].map(p => p.replace(/^notes\//, '')), model: snap.config.generate?.model ?? null, signal: ctx.signal,
+    prompt, schema: GEN_OUT, cwd: store.repo.root, tools: ['Read', 'Glob', 'Grep'],
+    allowed: ['notes', LEARNER_DIR].flatMap(d => ['Read', 'Glob', 'Grep'].map(t => `${t}(./${d}/**)`)), files: [...snap.notes.keys(), LEARNER_INDEX, ...topicList.map(learnerPath)], model: snap.config.generate?.model ?? null, signal: ctx.signal,
     onProgress: p => ctx.log(p.text),
   });
   ctx.cost(out.cost_usd, out.tokens);
@@ -151,7 +168,7 @@ export async function generate(ctx, { store, claude }, { dryRun = false } = {}) 
     for (const k of QUESTION_FIELDS) if (k in raw && k !== 'type') q[k] = raw[k];
     q.concepts = (q.concepts ?? []).map(c => resolve(c) ?? c);
     for (const kp of q.key_points ?? []) if (kp && typeof kp === 'object') kp.concept = resolve(kp.concept) ?? kp.concept;
-    Object.assign(q, { created: today, generator: 'claude-p' });
+    Object.assign(q, { ...(style === 'learn' ? { style } : {}), created: today, generator: 'claude-p' });
     const errs = validate(schemas.question, q);
     if (!errs.length) {
       errs.push(...checkQuestion(q, snap.index));
@@ -162,7 +179,7 @@ export async function generate(ctx, { store, claude }, { dryRun = false } = {}) 
       else {
         const src = sourcesFor(q, snap);
         if (src.length) q.sources = src;
-        if (sourceId && !src.includes(sourceId)) errs.push(`its section does not cite ${sourceId}`);
+        if (sourceIds.length && !src.some(id => sourceIds.includes(id))) errs.push(`its section does not cite ${sourceIds.join(' or ')}`);
       }
     }
     if (!q.concepts.some(c => ids.has(c))) errs.push(`tests no concept in ${topic}`);

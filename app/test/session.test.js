@@ -108,3 +108,16 @@ test('concepts are dated by the ingest that added them, else their first questio
   assert.deepEqual(m.get('a.three').sources, ['s2', 's3'], 'aliases resolve; ingested-with sources count');
   assert.equal(m.get('a.two').ts, '2026-11-05T00:00:00');
 });
+
+test('a quiz can be narrowed by concept, source, style and type', () => {
+  const k = kb({ due: 4, ahead: 2, introducedToday: 1, fresh: [['x/new', 1], ['x/new', 1]] });
+  k.questions.forEach((q, i) => { q.sources = [i % 2 ? 'b' : 'a']; });
+  k.questions.push({ id: 'q-learn', type: 'short', style: 'learn', concepts: ['old.due0'], sources: ['a'] });
+  const ids = filters => buildSession({ scope: { kind: 'all' }, size: 10, filters, concepts: k.concepts, questions: k.questions, state: k.state, config: { ...config, session: { new_per_day: 1, review_ahead: false } }, now, random: seededRandom(3) }).items;
+  assert.ok(ids({ sources: ['a'] }).every(i => k.questions.find(q => q.id === i.question_id).sources.includes('a')));
+  assert.deepEqual(ids({ concepts: ['old.due1', 'old.ahead0', 'new.n0', 'gone'] }).map(i => i.concept_id).sort(), ['new.n0', 'old.ahead0', 'old.due1'],
+    'named concepts are asked even when not due or past the daily limit');
+  assert.ok(!ids({ style: 'interview' }).some(i => i.question_id === 'q-learn'));
+  assert.equal(ids({ style: 'learn', concepts: ['old.due0'] })[0].question_id, 'q-learn', 'learning questions come first when asked for');
+  assert.deepEqual(ids({ types: ['short'] }).map(i => i.question_id), ['q-learn']);
+});

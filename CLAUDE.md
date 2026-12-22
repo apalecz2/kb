@@ -18,10 +18,24 @@ these rules apply everywhere.
 | `log/attempts.jsonl` | Append-only event log | The server only |
 | `log/jobs.jsonl` | Record of finished background jobs | The server only |
 | `drafts/` | Ingest drafts awaiting approval | The server only |
+| `derived/learner/` | What the learner knows, per topic, for you to read. See "Where to look" | The server only |
 | `derived/` | Rebuilt from the log; safe to delete | The server only |
 | `config.json` | Settings | The Settings page, or by hand |
 | `focus.json` | Topic priorities, archived topics and concepts | The Library and quiz pages, or by hand |
 | `app/` | The application: `core/` logic, `server/`, `web/` pages, `schemas/`, `prompts/`, `test/` | Change only when asked |
+
+## Where to look
+
+| You need | Read |
+| --- | --- |
+| Where the learner stands overall, every topic and source | `derived/learner/INDEX.md` |
+| One topic: readiness, what keeps being missed, what was already asked | `derived/learner/<topic>.md` |
+| What they are studying | `notes/<topic>.md` or `notes/<topic>/` |
+| The original material | `sources/<id>/` (`sources.json` lists them) |
+
+Start with the index and open only the topics your task is about. These files describe the learner;
+they are never a source of facts for notes or questions. They are rebuilt from the log on every
+change, so don't edit them.
 
 ## Boundaries
 
@@ -154,6 +168,13 @@ colleague, care whether someone knows this?"
   near-miss command, a common wrong assumption.
 - Where the material is not interview-relevant (personal study, hobbies, history), apply the
   same spirit: ask what is worth remembering a year from now.
+
+### Questions for learning
+
+Questions are for interviews unless the task says they are for learning (`"style": "learn"`). Those
+check that someone who read the material took in its main ideas: what it claims, why, how the ideas
+connect, and what follows from them. Definitions of key terms are fine. Trivia is still out, and the
+format rules below still apply.
 
 ### Format rules
 

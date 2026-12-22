@@ -1,6 +1,6 @@
 import { issuesBanner, escapeHtml as h, pct, plural, localGet, localSet, action, toast, activeJobs, streakRepairBanner, relativeDay } from './common.js';
 import { api } from './api.js';
-import { parseScope, formatScope, parseMix, MAX_FIXES } from '/core/select.js';
+import { parseScope, formatScope, parseMix, MAX_FIXES, TYPES } from '/core/select.js';
 import { showFix, showRecall } from './fix.js';
 import { clozeMatches, rubricOf, MISS, FULL } from '/core/grade.js';
 import { renderMarkdown } from '/core/markdown.js';
@@ -14,11 +14,6 @@ const REASONS = {
   followup: { label: 'Follow-up', chip: 'follow-up', color: 'var(--r-followup)' },
   ahead: { label: 'Review ahead', chip: 'ahead', color: 'var(--r-ahead)' },
   extra: { label: 'Extra', chip: 'extra', color: 'var(--r-extra)' },
-};
-const MIX_HELP = {
-  balanced: 'Keeps a share of the session for new concepts, within a daily limit; due reviews and follow-ups fill the rest.',
-  new: 'Every new concept in scope comes first, then reviews. The daily limit for new concepts doesn\'t apply.',
-  review: 'Only follow-ups and due reviews (and review ahead, if on). No new concepts.',
 };
 const AWAY_DAYS = 7;
 const RECENT_DAYS = [3, 7, 14, 30];
@@ -38,10 +33,10 @@ export async function mount(el, { on, onKbChange }) {
     next();
   } else { session = null; await start(); }
   // Refresh the start screen when grading or generating finishes elsewhere.
-  onKbChange(() => { if (!session) start({ keepScope: true }); else if (session.done) refreshSummary(); });
+  onKbChange(() => { if (!session) start({ keep: true }); else if (session.done) refreshSummary(); });
   let t = null;
   on('job', j => {
-    if (!session) return updateStatus();
+    if (!session) { updateStatus(); if (j.kind === 'generate' && !['queued', 'running'].includes(j.status)) previewQuiz(); return; }
     // A failed review writes nothing, so refresh on job changes too, not only on file changes.
     if (session.done && j.kind === 'review' && !['queued', 'running'].includes(j.status)) { clearTimeout(t); t = setTimeout(refreshSummary, 400); }
   });
@@ -49,96 +44,194 @@ export async function mount(el, { on, onKbChange }) {
 
 // ---------------------------------------------------------------- start screen
 
-async function start({ keepScope = false } = {}) {
+// The quiz on the start screen: { title, reason?, request?, scope, size, mix, filters }. filters as in
+// core/select.js questionFits. The daily review unless the address or a request says otherwise.
+let quiz = null, newestReview = null;
+
+const daily = () => ({ title: 'Daily review', scope: 'all', size: kb.config.session_size, mix: 'balanced', filters: {} });
+const topicQuiz = t => ({ ...daily(), title: t, scope: `topic:${t}` });
+
+function scopeTitle(scope) {
+  const { kind, value } = parseScope(scope);
+  return { all: 'Daily review', topic: value, concept: conceptTitle(value), source: sourceTitle(value), recent: `Added in the last ${value} days` }[kind];
+}
+
+async function start({ keep = false } = {}) {
   kb = await api.kb();
+  if (keep && app.querySelector('#quiz')) { updateStatus(); return previewQuiz(); } // never redraw under someone typing
   const params = new URLSearchParams(location.search);
-  const scope = keepScope && app.querySelector('#scope-kind') ? currentScope() : parseScope(params.get('scope') ?? localGet('kb.scope', 'all'));
-  const mix = keepScope && app.querySelector('#mix') ? app.querySelector('#mix').value : parseMix(params.get('mix') ?? localGet('kb.mix', 'balanced'));
-  const lastSeen = localGet(LAST_SEEN, null);
-  const { reviews } = await api.reviews(lastSeen);
-  renderStart(scope, reviews, mix);
+  quiz = { ...daily(), mix: parseMix(params.get('mix') ?? 'balanced') };
+  if (params.get('scope')) { quiz.scope = formatScope(parseScope(params.get('scope'))); quiz.title = scopeTitle(quiz.scope); }
+  const { reviews } = await api.reviews(localGet(LAST_SEEN, null));
+  newestReview = reviews[0]?.ts;
+  renderStart(reviews);
 }
 
-function currentScope() {
-  const kind = app.querySelector('#scope-kind').value;
-  if (kind === 'all') return { kind: 'all' };
-  return { kind, value: app.querySelector(`#scope-${kind}`).value };
+/** Topics studied most recently, for the shortcuts. */
+function recentTopics(n = 4) {
+  const last = {};
+  for (const c of kb.concepts) {
+    const s = kb.concept_state[c.id], ts = s?.last_review ?? s?.added ?? '';
+    if (s && !s.archived && ts > (last[c.topic] ?? '')) last[c.topic] = ts;
+  }
+  return Object.keys(last).sort((a, b) => last[b].localeCompare(last[a])).slice(0, n);
 }
 
-function renderStart(scope, reviews, mix = 'balanced') {
-  const topics = kb.topics;
-  const sources = kb.sources.filter(s => s.ingested);
+function renderStart(reviews) {
+  const away = kb.stats.streak.days_away >= AWAY_DAYS;
+  const gaps = Object.values(kb.concept_state).filter(s => s.gap && !s.archived).length;
   app.innerHTML = `
     ${issuesBanner(kb.errors)}
     ${streakRepairBanner(kb.stats.streak)}
     ${reviews.length ? reviewedPanel(reviews) : ''}
-    ${kb.concepts.length ? '' : `<div class="banner warn">No concepts yet. <a href="library.html">Add a source in the Library</a> to build notes and questions.</div>`}
-    <section class="card">
-      ${kb.stats.streak.days_away >= AWAY_DAYS ? `<h1>Welcome back</h1><p>${plural(kb.config.session_size, 'question')} today; the rest will wait. It starts easy.</p>` : '<h1>Start a quiz</h1>'}
-      <div class="form-grid">
-        <label for="scope-kind">Scope</label>
-        <select id="scope-kind">
-          <option value="all">All topics</option>
-          <option value="topic">One topic</option>
-          <option value="concept">One concept + related</option>
-          ${sources.length ? '<option value="source">One source</option>' : ''}
-          <option value="recent">Recently added</option>
-        </select>
-        <label for="scope-topic" class="for-topic">Topic</label>
-        <select id="scope-topic" class="for-topic">${topics.map(t => `<option>${h(t)}</option>`).join('')}</select>
-        <label for="scope-concept" class="for-concept">Concept</label>
-        <select id="scope-concept" class="for-concept">${topics.map(t => `<optgroup label="${h(t)}">${
-          kb.concepts.filter(c => c.topic === t).map(c => `<option value="${h(c.id)}">${h(c.title)}</option>`).join('')}</optgroup>`).join('')}</select>
-        <label for="scope-source" class="for-source">Source</label>
-        <select id="scope-source" class="for-source">${sources.map(s => `<option value="${h(s.id)}">${h(s.title)}</option>`).join('')}</select>
-        <label for="scope-recent" class="for-recent">Added in the last</label>
-        <select id="scope-recent" class="for-recent">${RECENT_DAYS.map(d => `<option value="${d}"${d === 7 ? ' selected' : ''}>${d} days</option>`).join('')}</select>
-        <label for="mix">Mix</label>
-        <div><select id="mix">
-          <option value="balanced">Balanced: new and due</option>
-          <option value="new">New material first</option>
-          <option value="review">Reviews only</option>
-        </select><div class="small muted" id="mix-help" style="margin-top:4px"></div></div>
-        <label for="size">Questions</label>
-        <input id="size" type="number" min="1" max="200" value="${kb.config.session_size}" style="width:90px">
+    <form id="ask">
+      <h1>${away ? 'Welcome back' : 'What do you want to study?'}</h1>
+      ${away ? `<p>${plural(kb.config.session_size, 'question')} today; the rest will wait. It starts easy.</p>` : ''}
+      <label class="visually-hidden" for="ask-text">What do you want to study?</label>
+      <div class="ask-box"><textarea id="ask-text" rows="2" maxlength="2000" placeholder="Git interview prep, or: check I understood the Scrum guide"></textarea>
+        <div class="row"><span class="small muted" id="ask-status" role="status"></span><span class="spacer"></span><button type="submit" id="ask-go">Plan a quiz</button></div></div>
+      <div class="row shortcuts">
+        <button type="button" data-pick="daily">Daily review</button>
+        ${gaps ? `<button type="button" data-pick="fix">Fix ${plural(gaps, 'gap')}</button>` : ''}
+        <button type="button" data-pick="new">New material</button>
+        ${recentTopics().map(t => `<button type="button" data-topic="${h(t)}">${h(t.split('/').at(-1).replace(/-/g, ' '))}</button>`).join('')}
       </div>
-      <div id="preview" style="margin:14px 0"></div>
-      <div id="shortage"></div>
-      <div class="row"><button class="primary" id="go">Start</button><span class="muted small" id="status"></span></div>
-    </section>`;
+    </form>
+    ${kb.concepts.length ? '<section class="card" id="quiz"></section>' : '<div class="banner warn">Nothing to study yet. <a href="library.html">Add a source in the Library</a> to build notes and questions.</div>'}`;
 
-  const kind = app.querySelector('#scope-kind'), size = app.querySelector('#size'), mixSel = app.querySelector('#mix');
-  mixSel.value = parseMix(mix);
-  kind.value = [...kind.options].some(o => o.value === scope.kind) ? scope.kind : 'all';
-  if (scope.value) {
-    const sel = app.querySelector(`#scope-${scope.kind}`);
-    if (sel && [...sel.options].some(o => o.value === scope.value)) sel.value = scope.value;
-  }
-  let timer = null;
-  const update = () => {
-    app.querySelector('#mix-help').textContent = MIX_HELP[mixSel.value];
-    for (const k of ['topic', 'concept', 'source', 'recent']) app.querySelectorAll(`.for-${k}`).forEach(e => e.classList.toggle('hidden', kind.value !== k));
-    clearTimeout(timer);
-    timer = setTimeout(async () => {
-      const n = Number(size.value) || kb.config.session_size;
-      const p = await api.preview(formatScope(currentScope()), n, mixSel.value);
-      renderPlan(p);
-      app.querySelector('#go').disabled = p.ready === 0 && !p.fixes;
-      renderShortage(p.short_topics, n - p.ready);
-    }, 120);
-  };
-  app.querySelectorAll('select, input').forEach(e => e.addEventListener('input', update));
-  update();
-  updateStatus();
-  action(app.querySelector('#go'), async () => {
-    const sc = currentScope();
-    localSet('kb.scope', formatScope(sc));
-    localSet('kb.mix', mixSel.value);
-    history.replaceState(null, '', `?scope=${encodeURIComponent(formatScope(sc))}&mix=${mixSel.value}`);
-    markReviewsSeen(reviews[0]?.ts);
-    await beginSession(sc, Number(size.value) || kb.config.session_size, mixSel.value);
-  });
+  const text = app.querySelector('#ask-text');
+  text.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); app.querySelector('#ask').requestSubmit(); } });
+  app.querySelector('#ask').addEventListener('submit', e => { e.preventDefault(); ask(text.value.trim()); });
+  const pick = q => { quiz = q; renderQuiz(); };
+  app.querySelector('[data-pick=daily]').addEventListener('click', () => pick(daily()));
+  app.querySelector('[data-pick=new]').addEventListener('click', () => pick({ ...daily(), title: 'New material', mix: 'new' }));
+  const fix = app.querySelector('[data-pick=fix]');
+  if (fix) action(fix, () => beginSession({ ...daily(), title: 'Fix gaps', only_fixes: true }));
+  app.querySelectorAll('[data-topic]').forEach(b => b.addEventListener('click', () => pick(topicQuiz(b.dataset.topic))));
   app.querySelector('#reviewed')?.addEventListener('toggle', () => markReviewsSeen(reviews[0]?.ts));
+  renderQuiz();
+}
+
+/** A typed request: Claude picks what it covers, then the learner checks the card and starts. */
+async function ask(request) {
+  const go = app.querySelector('#ask-go'), status = app.querySelector('#ask-status');
+  if (!request || go.disabled) return;
+  go.disabled = true;
+  status.innerHTML = '<span class="spinner inline"></span> Looking through your notes…';
+  try {
+    const { quiz: q } = await api.compose(request);
+    if (!status.isConnected) return;
+    status.textContent = '';
+    if (!q.filters.concepts.length) { status.textContent = q.reason || 'Nothing in your notes matches that yet.'; return; }
+    quiz = { ...q, scope: 'all', request };
+    renderQuiz();
+    app.querySelector('#go').focus();
+  } catch (e) { status.textContent = e.message; } finally { go.disabled = false; }
+}
+
+const STYLE_LABEL = { interview: 'Interview: why, trade-offs, scenarios', learn: 'Learning: main ideas and recall' };
+
+function coverOptions() {
+  const opt = (v, text) => `<option value="${h(v)}">${h(text)}</option>`;
+  return `${quiz.filters.concepts ? opt('named', `The ${plural(quiz.filters.concepts.length, 'concept')} picked for you`) : ''}
+    ${opt('all', 'Everything')}${RECENT_DAYS.map(d => opt(`recent:${d}`, `Added in the last ${d} days`)).join('')}
+    <optgroup label="Topics">${kb.topics.map(t => opt(`topic:${t}`, t)).join('')}</optgroup>
+    <optgroup label="Sources">${kb.sources.filter(s => s.ingested).map(s => opt(`source:${s.id}`, s.title)).join('')}</optgroup>
+    <optgroup label="One concept and its neighbours">${kb.concepts.map(c => opt(`concept:${c.id}`, c.title)).join('')}</optgroup>`;
+}
+
+function renderQuiz() {
+  const box = app.querySelector('#quiz');
+  if (!box) return;
+  const f = quiz.filters;
+  box.innerHTML = `<h2>${h(quiz.title)}</h2>
+    ${quiz.reason ? `<p>${h(quiz.reason)}</p>` : ''}
+    <div id="preview"></div>
+    <div id="based-on"></div>
+    <details class="fold" id="options"><summary>Options</summary><div class="form-grid">
+      <label for="cover">Covers</label><select id="cover">${coverOptions()}</select>
+      <label for="size">Questions</label><input id="size" type="number" min="1" max="200" value="${quiz.size}">
+      <label for="style">Style</label><select id="style">${Object.entries(STYLE_LABEL).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
+      <label for="mix">Mix</label><select id="mix"><option value="balanced">New and due</option><option value="new">New material first</option><option value="review">Only what I've seen before</option></select>
+      <label for="difficulty">Level</label><select id="difficulty"><option value="">Matched to me</option><option value="1">Recall</option><option value="2">Applying it</option><option value="3">Connecting ideas</option></select>
+      <span class="label">Types</span><div class="row" id="types" role="group" aria-label="Question types">${TYPES.map(t => `<label><input type="checkbox" value="${t}"${!f.types?.length || f.types.includes(t) ? ' checked' : ''}> ${TYPE_LABEL[t]}</label>`).join('')}</div>
+    </div></details>
+    <div class="row"><button class="primary" id="go" disabled>Start</button><span id="write"></span><span class="muted small" id="status"></span></div>`;
+  const $ = id => box.querySelector(id);
+  $('#cover').value = f.concepts ? 'named' : quiz.scope;
+  $('#style').value = f.style ?? 'interview';
+  $('#mix').value = quiz.mix;
+  $('#difficulty').value = f.difficulty ?? '';
+  $('#options').addEventListener('input', e => {
+    if (e.target.id === 'cover') {
+      if (e.target.value !== 'named') quiz = { ...quiz, title: scopeTitle(e.target.value), reason: null, request: null, scope: e.target.value, filters: { ...quiz.filters, concepts: undefined, sources: undefined } };
+      renderQuiz();
+      app.querySelector('#options').open = true;
+      app.querySelector('#cover').focus();
+      return;
+    }
+    const types = [...box.querySelectorAll('#types input:checked')].map(x => x.value);
+    quiz = { ...quiz, size: Math.min(200, Math.max(1, Math.round(Number($('#size').value)) || kb.config.session_size)), mix: $('#mix').value,
+      filters: { ...quiz.filters, style: $('#style').value, difficulty: Number($('#difficulty').value) || undefined, types: types.length === TYPES.length ? undefined : types } };
+    previewQuiz();
+  });
+  action($('#go'), async () => {
+    markReviewsSeen(newestReview);
+    await beginSession(quiz);
+  });
+  updateStatus();
+  previewQuiz();
+}
+
+let previewNo = 0;
+async function previewQuiz() {
+  const box = app.querySelector('#quiz'), mine = ++previewNo;
+  if (!box) return;
+  const none = quiz.filters.types?.length === 0 ? 'Choose at least one question type.' : quiz.filters.sources?.length === 0 ? 'Choose at least one source.' : null;
+  const go = box.querySelector('#go');
+  if (none) { go.disabled = true; box.querySelector('#write').innerHTML = ''; box.querySelector('#preview').innerHTML = `<p class="muted">${none}</p>`; return; }
+  const p = await api.preview(quiz);
+  if (mine !== previewNo || !box.isConnected) return; // a later change is already on its way
+  renderPlan(p);
+  renderSources(p);
+  renderWrite(p);
+  go.disabled = p.ready === 0 && !p.fixes;
+}
+
+/** Which documents the questions come from. Unticking one leaves its questions out. */
+function renderSources(p) {
+  const box = app.querySelector('#based-on'), ids = Object.keys(p.sources).sort((a, b) => p.sources[b] - p.sources[a]);
+  const { kind, value } = parseScope(quiz.scope);
+  if (kind === 'source' && !quiz.filters.concepts) { box.innerHTML = `<p class="small muted">Based on ${h(sourceTitle(value))}</p>`; return; }
+  if (!ids.length) { box.innerHTML = ''; return; }
+  if (box.contains(document.activeElement)) return; // ticking away: don't move the boxes
+  const on = id => !quiz.filters.sources || quiz.filters.sources.includes(id);
+  const list = `<div class="source-list">${ids.map(id => `<label><input type="checkbox" value="${h(id)}"${on(id) ? ' checked' : ''}> ${h(sourceTitle(id))} <span class="muted small">${plural(p.sources[id], 'question')}</span></label>`).join('')}</div>`;
+  const wasOpen = box.querySelector('details')?.open;
+  const n = ids.filter(on).length;
+  box.innerHTML = ids.length > 4 ? `<details class="fold"${wasOpen ? ' open' : ''}><summary>Based on ${n === ids.length ? plural(n, 'source') : `${n} of ${ids.length} sources`}</summary>${list}</details>`
+    : `<fieldset><legend class="section-label">Based on</legend>${list}</fieldset>`;
+  box.querySelectorAll('input').forEach(i => i.addEventListener('change', () => {
+    const ticked = [...box.querySelectorAll('input:checked')].map(x => x.value);
+    quiz = { ...quiz, filters: { ...quiz.filters, sources: ticked.length === ids.length ? undefined : ticked } };
+    previewQuiz();
+  }));
+}
+
+const MAX_WRITE_CONCEPTS = 30; // beyond this a request is too broad to write a few good questions for
+/** Offer to have the missing questions written before starting. */
+function renderWrite(p) {
+  const box = app.querySelector('#write'), missing = quiz.size - p.ready;
+  if (activeJobs().some(j => j.kind === 'generate')) { box.innerHTML = '<span class="small muted"><span class="spinner inline"></span> Writing questions. Start now, or wait a few minutes.</span>'; return; }
+  if (missing <= 0 || quiz.mix === 'review' || !p.concepts.length || p.concepts.length > MAX_WRITE_CONCEPTS) { box.innerHTML = ''; return; }
+  box.innerHTML = `<button id="write-more">Write ${missing} more first</button>`;
+  action(box.querySelector('#write-more'), async () => {
+    const { concepts, ...f } = quiz.filters;
+    const { kind, value } = parseScope(quiz.scope);
+    await api.generate({ title: quiz.title, concepts: p.concepts, n: Math.min(50, missing), ...f, ...(kind === 'source' && !concepts ? { sources: [value] } : {}), ...(quiz.request ? { request: quiz.request } : {}) });
+    toast('Writing questions. This takes a few minutes; the card updates when they are ready.');
+    box.innerHTML = '<span class="small muted"><span class="spinner inline"></span> Writing questions. Start now, or wait a few minutes.</span>';
+  });
 }
 
 // ---------------------------------------------------------------- session plan
@@ -167,8 +260,8 @@ function renderPlan(p) {
   const total = p.items.length;
   const keys = ['due', 'new', 'followup', 'ahead', 'extra'].filter(k => c[k]);
   const lines = [];
-  if (!p.concepts) {
-    box.innerHTML = `<p class="small muted">${p.scope.startsWith('recent:') ? `Nothing was added in the last ${p.scope.slice(7)} days. Try a longer period.` : 'No concepts in scope.'}</p>`;
+  if (!p.concepts.length) {
+    box.innerHTML = `<p class="small muted">${p.scope.startsWith('recent:') ? `Nothing was added in the last ${p.scope.slice(7)} days. Try a longer period.` : 'Nothing here yet.'}</p>`;
     return;
   }
   if (p.fixes) lines.push(`${plural(p.fixes, 'miss', 'misses')} to fix first, so you aren't quizzed on ${p.fixes === 1 ? 'it' : 'them'} again yet.`);
@@ -189,13 +282,13 @@ function renderPlan(p) {
       if (p.plan.new_left === 0) t += ' <b>Today\'s limit for new concepts is reached.</b> Choose “New material first” to keep going, or raise it in <a href="settings.html">Settings</a>.';
     }
     lines.push(t);
-  } else if (p.mix !== 'review') lines.push('No new concepts in scope.');
+  } else if (p.mix !== 'review') lines.push('Nothing here is new to you.');
   if (c.ahead) lines.push(`${c.ahead} not due yet, filling space nothing else could: reviewing early adds little to memory.`);
   else if (!p.plan.review_ahead && total < p.size && a.ahead) lines.push(`Review ahead is off, so the session stops at ${total}.`);
   if (c.extra) lines.push(`${plural(c.extra, 'second question')} on concepts already in the session.`);
 
   const summary = [p.fixes && plural(p.fixes, 'fix', 'fixes'), c.due && `${c.due} due`, c.new && `${c.new} new`, c.followup && plural(c.followup, 'follow-up'), c.ahead + c.extra && `${c.ahead + c.extra} extra`].filter(Boolean);
-  box.innerHTML = `<p>${summary.length ? `<b>${summary.join(', ')}</b>.${p.items.some(i => i.warmup) ? ' Starts with a quick warm-up.' : ''}` : 'Nothing is ready to ask here.'}</p>
+  box.innerHTML = `<p>${summary.length ? `<b>${plural(total, 'question')}</b>${p.fixes || total ? ': ' : ''}${summary.join(', ')}.${p.items.some(i => i.warmup) ? ' Starts with a quick warm-up.' : ''}` : 'Nothing is ready to ask here.'}</p>
     <details class="small"><summary>Why these?</summary>${total ? `<div class="plan-bar" role="img" aria-label="${keys.map(k => `${c[k]} ${REASONS[k].label}`).join(', ')}">${keys.map(k =>
       `<div style="flex:${c[k]};background:${REASONS[k].color}" title="${c[k]} ${h(REASONS[k].label.toLowerCase())}"></div>`).join('')}</div>
     <div class="plan-legend small">${keys.map(k => `<span><i style="background:${REASONS[k].color}"></i>${h(REASONS[k].label)} <b>${c[k]}</b></span>`).join('')}</div>` : ''}
@@ -216,20 +309,6 @@ function updateStatus() {
     : `${plural(pending, 'answer')} waiting for Claude. ${kb.automation.review.enabled ? 'Grading starts when a session ends.' : ''} <button class="ghost small" id="grade-now">Grade now</button>`;
   const b = el.querySelector('#grade-now');
   if (b) action(b, async () => { await api.review(); toast('Grading started. Results appear here when Claude is done.'); });
-}
-
-function renderShortage(topics, missing) {
-  const box = app.querySelector('#shortage');
-  if (missing <= 0 || !topics.length) { box.innerHTML = ''; return; }
-  const generating = new Set(activeJobs().filter(j => j.kind === 'generate').map(j => j.params.topic));
-  box.innerHTML = `<div class="banner warn small">${missing} short of a full session: not enough unseen questions in
-    ${topics.map(t => `<b>${h(t)}</b>`).join(', ')}.
-    <div class="row" style="margin-top:8px">${topics.map(t => `<button class="small" data-gen="${h(t)}" ${generating.has(t) ? 'disabled' : ''}>${generating.has(t) ? 'Generating…' : `Generate ${kb.config.generate.default_n} for ${h(t)}`}</button>`).join('')}</div></div>`;
-  box.querySelectorAll('[data-gen]').forEach(b => action(b, async () => {
-    await api.generate({ topic: b.dataset.gen });
-    b.textContent = 'Generating…';
-    toast(`Writing questions for ${h(b.dataset.gen)}. They'll be ready in a minute or two.`);
-  }));
 }
 
 function markReviewsSeen(newest) {
@@ -288,10 +367,10 @@ document.addEventListener('click', e => {
 
 // ---------------------------------------------------------------- session
 
-async function beginSession(scope, size, mix) {
-  const s = await api.startSession(formatScope(scope), size, mix);
+async function beginSession(request) {
+  const s = await api.startSession(request);
   // recalls: fixed points to bring back once, after a few more questions. putOff: not offered again today.
-  session = { ...s, i: 0, results: [], done: false, search: location.search, startFixes: [...s.fixes], recalls: [], putOff: new Set(), endFixes: 0 };
+  session = { ...s, i: 0, results: [], done: false, search: location.search, startFixes: [...s.fixes], recalls: [], putOff: new Set(), endFixes: 0, fixed: 0 };
   next();
 }
 
@@ -314,6 +393,7 @@ function next() {
 }
 
 function fixed(fix, outcome) {
+  if (outcome === 'fixed') session.fixed++;
   if (outcome === 'fixed') session.recalls.push({ fix, at: session.i + RECALL_AFTER });
   next();
 }
@@ -542,7 +622,7 @@ async function finish() {
 
 async function refreshSummary() {
   if (!session?.done) return;
-  const live = session.results.length ? await api.session(session.id) : { attempts: [], fixes: [], grading: false };
+  const live = session.results.length || session.fixed ? await api.session(session.id) : { attempts: [], fixes: [], grading: false };
   if (!session?.done) return; // a new session started meanwhile
   renderSummary(live);
 }
@@ -560,12 +640,12 @@ function renderSummary(live) {
 
   if (!app.querySelector('#sum-head')) {
     app.innerHTML = `<section class="card" id="sum-head"></section><section class="card hidden" id="sum-fix"></section><section class="card hidden" id="sum-details"></section>
-      <div class="row" style="margin-top:16px"><button id="again-btn">New session</button><a class="btn" href="dashboard.html">Dashboard</a></div>`;
+      <div class="row" style="margin-top:16px"><button id="again-btn">New session</button><a class="btn" href="dashboard.html">Progress</a></div>`;
     app.querySelector('#again-btn').addEventListener('click', () => { session = null; start(); });
   }
   const streak = live.streak ?? kb.stats.streak;
-  app.querySelector('#sum-head').innerHTML = rows.length ? `
-    <h1>${[solid && `${solid} solid`, partly && `${partly} partly there`, missed && `${missed} missed`].filter(Boolean).join(', ')}</h1>
+  app.querySelector('#sum-head').innerHTML = rows.length || session.fixed ? `
+    <h1>${[!rows.length && `${plural(session.fixed, 'gap')} fixed`, solid && `${solid} solid`, partly && `${partly} partly there`, missed && `${missed} missed`].filter(Boolean).join(', ')}</h1>
     <p class="muted" style="margin:0">${streak.today_count >= streak.threshold ? `Streak day done: ${streak.today_count} today.` : `${streak.today_count} of ${streak.threshold} for today's streak. A fixed miss counts as an answer.`}</p>
     ${pending ? `<p class="small" style="margin:8px 0 0">${live.grading
       ? `<span class="spinner" style="display:inline-block;vertical-align:middle"></span> Claude is still grading ${plural(pending, 'answer')}.`

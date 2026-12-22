@@ -113,6 +113,7 @@ async function main() {
     const errors = v.errors.length + snap.errors.filter(x => !v.errors.includes(x)).length;
     console.log(`${snap.concepts.length} concepts, ${files.pool.records.length} questions, ${files.log.records.length} events, ${snap.sources.length} sources ` +
       `(${snap.stats.totals.pending} pending review). ${errors} error(s), ${v.warnings.length} warning(s).`);
+    await store.derivedReady(); // leaves derived/learner/ up to date for Claude Code sessions
     process.exit(errors ? 1 : 0);
   }
 

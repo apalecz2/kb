@@ -2,6 +2,7 @@ import { issuesBanner, escapeHtml as h, pct, noteHref, action, toast, activeJobs
 import { api } from './api.js';
 import { addDays, isoWeek, daysBetween, dayCount, dayOf } from '/core/util.js';
 import { conceptIndex } from '/core/schema.js';
+import { renderMarkdown } from '/core/markdown.js';
 import { forceGraph } from './graphview.js';
 
 const tip = Object.assign(document.createElement('div'), { id: 'tooltip', className: 'hidden' });
@@ -64,7 +65,7 @@ function render() {
         <div class="sub" id="pending-sub"></div></div>
     </div>
 
-    <section class="card"><h2>Topics</h2>${dueTable()}</section>
+    <section class="card"><h2>Topics</h2><p class="desc">${LABELS.map(([k, t]) => `<span class="ready-key"><i class="r-${k}"></i>${t}</span>`).join('')}</p>${dueTable()}<div id="learner"></div></section>
     ${recentCard()}
 
     <section class="card"><h2>Activity</h2><p class="desc">Answers and fixed misses per day, last 12 months</p>
@@ -104,6 +105,7 @@ function render() {
       <div class="graph-wrap"><div id="graph"></div><div id="node-panel" class="muted">Select a concept.</div></div>
       <p class="small muted" style="margin:8px 0 0">Scroll or pinch to zoom · drag the background to pan · drag a concept to move it · click a concept for its history · double-click to centre</p></section>`;
 
+  app.querySelectorAll('[data-learner]').forEach(b => action(b, () => showLearner(b.dataset.learner)));
   pendingTile();
   heatmap();
   accuracy();
@@ -139,11 +141,30 @@ function recentCard() {
     </tbody></table></div></section>`;
 }
 
+// Readiness, best first (core/replay.js `label`).
+const LABELS = [['ready', 'interview-ready'], ['solid', 'solid'], ['rusty', 'rusty'], ['gap', 'gap'], ['new', 'new']];
+
+function readyBar(labels) {
+  const parts = LABELS.filter(([k]) => labels?.[k]);
+  const text = parts.map(([k, t]) => `${labels[k]} ${t}`).join(', ');
+  return `<div class="ready-bar" role="img" aria-label="${text}" title="${text}">${parts.map(([k]) => `<i class="r-${k}" style="flex:${labels[k]}"></i>`).join('')}</div>`;
+}
+
+/** The file Claude reads about this topic, so you can check what it believes about you. */
+async function showLearner(topic) {
+  const { text } = await api.learner(topic);
+  const box = qs('#learner');
+  box.innerHTML = `<div class="row"><h3>What Claude knows about you here</h3><span class="spacer"></span><button class="ghost small" id="learner-close">Close</button></div>
+    <div class="learner-file small">${renderMarkdown(text).html}</div>`;
+  box.querySelector('#learner-close').addEventListener('click', () => { box.innerHTML = ''; });
+  box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
 function dueTable() {
   const rows = Object.entries(kb.stats.topics).filter(([, s]) => !s.archived).sort(([a], [b]) => a.localeCompare(b));
   if (!rows.length) return '<p class="muted">Nothing to quiz yet.</p>';
-  return `<table class="plain"><thead><tr><th>Topic</th><th class="num">Due now</th><th class="num">Due today</th><th class="num">New</th><th class="num">Ready</th><th></th></tr></thead><tbody>
-    ${rows.map(([t, s]) => `<tr><td>${h(t)}${s.priority !== 'normal' ? ` <span class="chip">${h(s.priority)}</span>` : ''}</td><td class="num">${s.due_now}</td><td class="num">${s.due_today}</td><td class="num">${s.new}</td>
+  return `<table class="plain"><thead><tr><th>Topic</th><th>Readiness</th><th class="num">Due today</th><th class="num" title="Questions that can be asked now">Questions</th><th></th></tr></thead><tbody>
+    ${rows.map(([t, s]) => `<tr><td><button class="link" data-learner="${h(t)}" title="What Claude knows about you here">${h(t)}</button>${s.priority !== 'normal' ? ` <span class="chip">${h(s.priority)}</span>` : ''}</td><td>${readyBar(s.labels)}</td><td class="num">${s.due_today}</td>
       <td class="num">${kb.supply[t]?.ready ?? 0}</td><td class="num"><a href="quiz.html?scope=${encodeURIComponent('topic:' + t)}">quiz</a></td></tr>`).join('')}
   </tbody></table>`;
 }

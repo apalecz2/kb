@@ -8,7 +8,8 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { HttpError, readJSON } from './http.js';
 import { PATHS } from './repo.js';
-import { buildSession, openFixes, MAX_FIXES, parseScope, parseMix, activeConceptsInScope, formatScope } from '../core/select.js';
+import { buildSession, activeQuestions, openFixes, MAX_FIXES, TYPES, STYLES, parseScope, parseMix, activeConceptsInScope, formatScope } from '../core/select.js';
+import { learnerFiles, learnerPath } from '../core/learner.js';
 import { PRIORITIES } from '../core/focus.js';
 import { isoLocal } from '../core/util.js';
 import { attemptFields, resolveGrade, rubricOf, MISS } from '../core/grade.js';
@@ -33,13 +34,6 @@ function tools() {
   if (toolCache) return toolCache;
   const has = cmd => { try { execFileSync(process.platform === 'win32' ? 'where' : 'which', [cmd], { stdio: 'ignore' }); return true; } catch { return false; } };
   return (toolCache = { claude: claudeReady(), pdftotext: has('pdftotext'), 'yt-dlp': has('yt-dlp'), git: has('git'), man: has('man') });
-}
-
-/** Short topics to suggest generating for, from a session plan. */
-function shortTopics(snap, plan, scope) {
-  const t = Object.keys(plan.shortage);
-  if (t.length) return t.sort();
-  return [...new Set(activeConceptsInScope(scope, snap.concepts, snap.questions, snap.focus, snap.state).map(id => snap.index.byId.get(id)?.topic).filter(Boolean))].sort();
 }
 
 function reviewView(snap, r) {
@@ -90,36 +84,57 @@ export function registerApi(router, { store, jobs, automation, hub, usage }) {
 
   // ------------------------------------------------------------- quiz
 
-  r('GET', '/api/session/preview', async (req, res, p, url) => {
-    const s = await snap();
-    const scope = parseScope(url.searchParams.get('scope'));
-    const size = int(url.searchParams.get('size'), 1, 200, s.config.session_size);
-    const mix = parseMix(url.searchParams.get('mix'));
-    const plan = buildSession({ scope, size, mix, concepts: s.concepts, questions: s.questions, state: s.state, config: s.config, focus: s.focus });
-    const ids = activeConceptsInScope(scope, s.concepts, s.questions, s.focus, s.state);
+  /** Scope, size, mix and filters of a quiz request, checked. */
+  function quizRequest(s, b) {
+    const f = b.filters ?? {};
+    const list = (v, ok, what) => {
+      if (v == null) return undefined;
+      if (!Array.isArray(v) || !v.every(ok)) throw bad(`Unknown ${what}`);
+      return v;
+    };
+    const filters = {
+      concepts: list(f.concepts, id => s.index.resolve(id), 'concept'), sources: list(f.sources, id => s.sources.some(x => x.id === id), 'source'),
+      types: list(f.types, t => TYPES.includes(t), 'question type'),
+      style: STYLES.includes(f.style) ? f.style : undefined, difficulty: int(f.difficulty, 1, 3, undefined),
+    };
+    return { scope: parseScope(b.scope), size: int(b.size, 1, 200, s.config.session_size), mix: parseMix(b.mix), filters };
+  }
+  const plan = (s, q) => buildSession({ ...q, concepts: s.concepts, questions: s.questions, state: s.state, config: s.config, focus: s.focus });
+
+  r('POST', '/api/session/preview', async req => {
+    const s = await snap(), q = quizRequest(s, await readJSON(req)), p = plan(s, q);
+    const ids = activeConceptsInScope(q.scope, s.concepts, s.questions, s.focus, s.state, new Date(), q.filters);
+    // Sources the quiz could draw on, before narrowing to some of them.
+    const inQuiz = new Set(ids), sources = {};
+    for (const x of activeQuestions(s.questions, s.state)) {
+      if (x.concepts.some(c => inQuiz.has(s.index.resolve(c)))) for (const id of x.sources ?? []) sources[id] = (sources[id] ?? 0) + 1;
+    }
+    for (const id of ids) for (const src of s.index.byId.get(id).sources ?? []) sources[src] ??= 0;
     return {
-      scope: formatScope(scope), size, mix, concepts: ids.length, plan: plan.plan,
+      scope: formatScope(q.scope), size: q.size, mix: q.mix, concepts: ids, sources, plan: p.plan,
       // What the session would ask, in order: lets the start screen show why.
-      items: plan.items.map(({ question_id, concept_id, reason, topic, detail, warmup }) => ({ question_id, concept_id, reason, topic, detail, warmup })),
-      due: ids.filter(id => s.state.concepts[id]?.due_now).length,
-      fresh: ids.filter(id => !s.state.concepts[id]?.attempts).length,
-      ready: plan.items.length, fixes: Math.min(plan.fixes.length, MAX_FIXES), short_topics: plan.items.length < size ? shortTopics(s, plan, scope) : [],
+      items: p.items.map(({ question_id, concept_id, reason, topic, detail, warmup }) => ({ question_id, concept_id, reason, topic, detail, warmup })),
+      ready: p.items.length, fixes: Math.min(p.fixes.length, MAX_FIXES),
     };
   });
 
   r('POST', '/api/sessions', async req => {
-    const body = await readJSON(req);
-    const s = await snap();
-    const scope = parseScope(body.scope);
-    const size = int(body.size, 1, 200, s.config.session_size);
-    const mix = parseMix(body.mix);
-    const plan = buildSession({ scope, size, mix, concepts: s.concepts, questions: s.questions, state: s.state, config: s.config, focus: s.focus });
+    const s = await snap(), b = await readJSON(req), q = quizRequest(s, b), p = plan(s, q);
+    const items = b.only_fixes ? [] : p.items;
     return {
-      id: randomUUID(), scope: formatScope(scope), size, mix, plan: plan.plan,
-      items: plan.items.map(it => ({ ...it, question: s.qById.get(it.question_id) })),
-      fixes: plan.fixes.slice(0, MAX_FIXES).map(f => fixView(s, f)),
-      short_topics: plan.items.length < size ? shortTopics(s, plan, scope) : [],
+      id: randomUUID(), scope: formatScope(q.scope), size: q.size, mix: q.mix, plan: p.plan,
+      items: items.map(it => ({ ...it, question: s.qById.get(it.question_id) })),
+      fixes: p.fixes.slice(0, MAX_FIXES).map(f => fixView(s, f)),
     };
+  });
+
+  // A typed request -> a quiz to look over before it starts.
+  r('POST', '/api/compose', async req => {
+    const request = String((await readJSON(req)).request ?? '').trim().slice(0, 2000);
+    if (!request) throw bad('Say what you want to study');
+    if (usage.pausedUntil()) throw new HttpError(429, 'Claude\'s usage limit is reached. The shortcuts below still work.');
+    try { return { quiz: await jobs.run('compose', { request }) }; }
+    catch (e) { throw new HttpError(502, e.message); }
   });
 
   r('POST', '/api/sessions/:id/end', async (req, res, { id }) => ({ jobs: await automation.onSessionEnd(id) }));
@@ -238,6 +253,14 @@ export function registerApi(router, { store, jobs, automation, hub, usage }) {
     const text = s.noteText.get(note);
     if (text == null) throw notFound(`No note ${note}`);
     return { path: note, text };
+  });
+
+  // What Claude is told about the learner for one topic: the same text it reads.
+  r('GET', '/api/learner', async (req, res, p, url) => {
+    const topic = url.searchParams.get('topic') ?? '';
+    const text = learnerFiles(await snap()).get(learnerPath(topic));
+    if (!text) throw notFound(`No topic ${topic}`);
+    return { topic, text };
   });
 
   r('GET', '/api/notes/index', async () => {
@@ -391,6 +414,13 @@ export function registerApi(router, { store, jobs, automation, hub, usage }) {
   r('POST', '/api/generate', async req => {
     const b = await readJSON(req);
     const s = await snap();
+    if (b.concepts) { // for one quiz
+      const { filters: f } = quizRequest(s, { filters: b });
+      if (!f.concepts.length) throw bad('Choose at least one concept');
+      return { job: jobs.enqueue('generate', { title: String(b.title ?? 'a quiz').slice(0, 80), concepts: f.concepts.map(c => s.index.resolve(c)), n: int(b.n, 1, 50, 5),
+        ...(f.sources?.length ? { sources: f.sources } : {}), ...(f.types?.length ? { types: f.types } : {}), ...(f.style ? { style: f.style } : {}),
+        ...(b.request ? { request: String(b.request).slice(0, 2000) } : {}) }) };
+    }
     const topic = String(b.topic ?? '').replace(/^\/+|\/+$/g, '');
     if (!s.concepts.some(c => c.topic === topic || c.topic.startsWith(topic + '/'))) throw bad(`No concepts in topic "${topic}"`);
     if (b.source && !s.sources.some(x => x.id === b.source)) throw bad(`No source ${b.source}`);

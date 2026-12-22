@@ -105,6 +105,39 @@ describe('server', () => {
     assert.ok(job.log.some(l => l.includes('Reading')), 'tool calls are logged as progress');
   });
 
+  test('a typed request becomes a quiz of concepts that exist, and the learner files say where they stand', async () => {
+    const { status, data } = await POST('/api/compose', { request: 'ttl and record types' });
+    assert.equal(status, 200, JSON.stringify(data));
+    const { quiz } = data;
+    assert.ok(quiz.filters.concepts.includes('dns.record-types'));
+    assert.ok(!quiz.filters.concepts.includes('made.up'), 'unknown ids are dropped');
+    assert.equal(quiz.filters.sources, undefined);
+    const prev = (await POST('/api/session/preview', { ...quiz, scope: 'all' })).data;
+    assert.deepEqual(prev.concepts, quiz.filters.concepts);
+    assert.ok(prev.ready > 0);
+    const { data: s } = await POST('/api/sessions', { ...quiz, scope: 'all' });
+    assert.ok(s.items.every(i => quiz.filters.concepts.includes(i.concept_id)));
+    assert.deepEqual((await POST('/api/compose', { request: 'zebras' })).data.quiz.filters.concepts, []);
+    assert.equal((await POST('/api/compose', { request: ' ' })).status, 400);
+    assert.equal((await POST('/api/session/preview', { filters: { concepts: ['nope'] } })).status, 400);
+
+    const { data: { text } } = await GET('/api/learner?topic=networking/dns');
+    assert.equal(await fs.readFile(path.join(root, 'derived/learner/networking/dns.md'), 'utf8'), text, 'the page shows the file Claude reads');
+    const types = text.split('## ').find(x => x.includes('`dns.record-types`'));
+    assert.match(types, /Has missed:/);
+    assert.match(types, /Already asked, newest first:\n\n- \d{4}-\d\d-\d\d, mc, 0%/);
+    assert.match(await fs.readFile(path.join(root, 'derived/learner/INDEX.md'), 'utf8'), /\[networking\/dns\]\(networking\/dns\.md\)/);
+  });
+
+  test('questions can be written for one quiz, for learning', async () => {
+    const { data } = await POST('/api/generate', { concepts: ['dns.record-types'], n: 1, style: 'learn', request: 'records' });
+    await app.jobs.idle();
+    assert.equal(app.jobs.get(data.job.id).status, 'done', app.jobs.get(data.job.id).error);
+    const q = (await lines('questions/pool.jsonl')).at(-1);
+    assert.equal(q.style, 'learn');
+    assert.deepEqual(q.concepts, ['dns.record-types']);
+  });
+
   test('a pasted source is ingested through a draft that must be approved', async () => {
     const add = await POST('/api/sources', { kind: 'text', title: 'Widget Handbook', text: '# Widgets\n\nWidgets are small.', trust: 'primary', topic: 'tools/widgets' });
     assert.equal(add.status, 200);
@@ -141,7 +174,7 @@ describe('server', () => {
     const q = (await lines('questions/pool.jsonl')).at(-1);
     assert.deepEqual(q.concepts, ['widgets.core-idea']);
     assert.deepEqual(q.sources, ['widget-handbook'], 'sources derived from the cited section');
-    const prev = (await GET('/api/session/preview?scope=source:widget-handbook&size=5')).data;
+    const prev = (await POST('/api/session/preview', { scope: 'source:widget-handbook', size: 5 })).data;
     assert.equal(prev.ready, 1);
     assert.equal((await POST(`/api/drafts/${draftId}/approve`, {})).status, 409, 'a draft is approved once');
   });

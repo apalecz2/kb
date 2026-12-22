@@ -1,7 +1,7 @@
 // Client for the server's JSON API, plus the live event stream. The pages' only way to the data.
 
-async function request(method, path, body, headers = {}) {
-  if (method !== 'GET') kbCache = null;
+async function request(method, path, body, headers = {}, readOnly = method === 'GET') {
+  if (!readOnly) kbCache = null;
   const opts = { method, headers: { ...headers } };
   if (body instanceof Blob || body instanceof ArrayBuffer) opts.body = body;
   else if (body !== undefined) { opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }
@@ -10,7 +10,7 @@ async function request(method, path, body, headers = {}) {
   catch { throw new Error('Cannot reach the server. Is `npm start` still running?'); }
   if (res.status === 401) { location.href = '/login'; throw new Error('Sign in first'); }
   const data = res.headers.get('content-type')?.includes('json') ? await res.json() : await res.text();
-  if (method !== 'GET') kbCache = null; // and again: a page may have loaded it while this ran
+  if (!readOnly) kbCache = null; // and again: a page may have loaded it while this ran
   if (!res.ok) throw Object.assign(new Error(data?.error ?? `HTTP ${res.status}`), { status: res.status, details: data?.details });
   return data;
 }
@@ -45,8 +45,11 @@ function kbChanged() {
 const q = params => new URLSearchParams(Object.entries(params).filter(([, v]) => v != null)).toString();
 export const api = {
   kb: loadKb,
-  preview: (scope, size, mix) => get(`/api/session/preview?${q({ scope, size, mix })}`),
-  startSession: (scope, size, mix) => post('/api/sessions', { scope, size, mix }),
+  // A quiz: { scope, size, mix, filters }. Previewing changes nothing, so the overview stays cached.
+  preview: quiz => request('POST', '/api/session/preview', quiz, {}, true),
+  startSession: quiz => post('/api/sessions', quiz),
+  compose: text => post('/api/compose', { request: text }),
+  learner: topic => get(`/api/learner?${q({ topic })}`),
   endSession: id => post(`/api/sessions/${encodeURIComponent(id)}/end`),
   session: id => get(`/api/sessions/${encodeURIComponent(id)}`),
   attempt: body => post('/api/attempts', body),

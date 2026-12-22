@@ -26,7 +26,7 @@ export function topbar() {
   document.body.append(toasts);
 
   on('job', j => {
-    if (j.kind === 'tutor') return; // the card that asked shows it
+    if (['tutor', 'compose'].includes(j.kind)) return; // the card that asked shows it
     const was = active.get(j.id);
     if (j.status === 'queued' || j.status === 'running') active.set(j.id, j);
     else {
@@ -38,7 +38,7 @@ export function topbar() {
   on('usage', renderLimit);
   on('open', async () => {
     try { renderLimit(await api.usage()); } catch { /* optional */ }
-    try { const { jobs } = await api.jobs(); active.clear(); for (const j of jobs) if (j.kind !== 'tutor' && (j.status === 'queued' || j.status === 'running')) active.set(j.id, j); renderPill(); }
+    try { const { jobs } = await api.jobs(); active.clear(); for (const j of jobs) if (!['tutor', 'compose'].includes(j.kind) && (j.status === 'queued' || j.status === 'running')) active.set(j.id, j); renderPill(); }
     catch { /* offline; the stream retries */ }
   });
 }

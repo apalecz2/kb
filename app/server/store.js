@@ -12,6 +12,7 @@ import { validateKB } from '../core/validate.js';
 import { replay } from '../core/replay.js';
 import { supplyByTopic } from '../core/select.js';
 import { isoLocal } from '../core/util.js';
+import { learnerFiles } from '../core/learner.js';
 import { EMPTY_FOCUS } from '../core/focus.js';
 import { PATHS } from './repo.js';
 
@@ -113,16 +114,22 @@ export class Store {
       generated: isoLocal(now),
     };
     this._snap = { signature, at: now.getTime(), snapshot };
-    if (this._derivedSig !== signature) {
-      this._derivedSig = signature;
-      // derived/ is a convenience copy for other tools; the server never reads it back.
-      Promise.all([
+    const derivedSig = `${signature}|${result.stats.today}`; // readiness also moves with the date
+    if (this._derivedSig !== derivedSig) {
+      this._derivedSig = derivedSig;
+      // Copies for Claude (derived/learner/) and other tools; the server never reads them back.
+      // One batch after another, so an older one can never land last.
+      this._derived = Promise.resolve(this._derived).then(() => Promise.all([
+        ...[...learnerFiles(snapshot)].map(([p, text]) => this.repo.writeText(p, text)),
         this.repo.writeJSON(`${PATHS.derived}/state.json`, result.state),
         this.repo.writeJSON(`${PATHS.derived}/stats.json`, result.stats),
-      ]).catch(e => console.error(`could not write derived/: ${e.message}`));
+      ])).catch(e => console.error(`could not write derived/: ${e.message}`));
     }
     return snapshot;
   }
+
+  /** Resolves once derived/ matches the latest snapshot. Await it before a task that reads those files. */
+  async derivedReady() { await this._derived; }
 
   invalidate() { this._snap = null; }
 
