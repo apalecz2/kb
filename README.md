@@ -281,12 +281,10 @@ off in **Settings**.
   - *New material first*.
   - *Reviews only*.
 - **Questions**: session size (`session_size`).
-- **The session plan**, before you start:
-  - A bar showing how many questions are follow-ups, due reviews, new concepts, review-ahead and
-    extras.
-  - A line for each, saying how many were available and what limited the choice ("6 of 37 new
-    concepts, newest material first … 3 of 20 new concepts started today").
-  - **Show the plan**, which lists every concept with the reason it was picked.
+- **What you'll get**, in one sentence ("2 fixes, 5 due, 3 new"). **Why these?** opens the full
+  breakdown: how many of each were available, what limited the choice, and every concept with the
+  reason it was picked.
+- After a week or more away you get a "Welcome back" and one normal session, not a backlog count.
 
   If the session would be short, there's a button to generate more.
 - **Recently added**: each ingest from the last 30 days with how many of its concepts you
@@ -314,7 +312,7 @@ Every concept in scope that has a question ready falls into one of four groups:
 
 The **mix** decides how they're combined:
 
-- **Balanced** keeps `session.new_share` of the session (40%, so 6 of 15) for new concepts and
+- **Balanced** keeps `session.new_share` of the session (40%, so 4 of 10) for new concepts and
   gives follow-ups and due reviews the rest. Either side fills space the other doesn't use.
   At most `session.new_per_day` new concepts (20) are started per day in balanced sessions.
   Every new concept comes back for several reviews over the next weeks, so starting too many at
@@ -322,6 +320,21 @@ The **mix** decides how they're combined:
 - **New material first** puts every new concept in scope first, then reviews. The daily limit
   doesn't apply: you asked for it.
 - **Reviews only** asks follow-ups and due reviews, and no new concepts.
+
+**Warm-up.** Up to 4 quick questions on new or rusty concepts come first. Get one right and move on;
+miss it and the fix card opens with the short lesson from your notes.
+
+**Readiness.** Every concept has a label, and the kind of question follows it:
+
+| Label | Meaning | Asked first as |
+| --- | --- | --- |
+| New | Never asked | Multiple choice, fill in |
+| Gap | Missed and not fixed yet | Not asked: offered as a fix |
+| Rusty | Missed last time, or predicted recall under 70% | Multiple choice, fill in |
+| Solid | Remembered | Short answer |
+| Interview-ready | A written answer at 75% or more in the last 30 days | Long answer |
+
+Long answers take minutes each, so they fill at most a fifth of a session.
 
 **Review ahead** only fills space nothing else can, and not at all when `session.review_ahead` is
 off. Reviewing a concept before it's due adds little to memory, so it should never push out new
@@ -537,7 +550,7 @@ show it. Run `/usage` in Claude Code for that. The status shown is as of the las
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `session_size` | 15 | Questions per session |
+| `session_size` | 10 | Questions per session |
 | `streak_threshold` | 10 | Answers per day for a streak day |
 | `streak.repair_window_days` / `freeze_every` / `max_freezes` | 2 / 7 / 2 | Streak repair and freezes |
 | `session.new_share` | 0.4 | Share of a balanced session kept for new concepts |

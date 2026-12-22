@@ -4,10 +4,15 @@ import { makeScheduler, stateName } from './scheduler.js';
 import { conceptIndex } from './schema.js';
 import { makeFocus } from './focus.js';
 import { conceptAdded } from './recency.js';
-import { dayOf, isoLocal, isoWeek, addDays, dayCount } from './util.js';
+import { dayOf, isoLocal, isoWeek, addDays, dayCount, daysBetween } from './util.js';
 
 /** After a miss is fixed, the concept rests this long before a quiz asks about it again. */
 export const REST_DAYS = 2;
+
+/** Predicted recall below which a concept counts as rusty. */
+const RUSTY = 0.7;
+/** "Interview-ready" takes a written answer at least this good, this recently. */
+const READY_SCORE = 0.75, READY_DAYS = 30;
 
 const byTs = (a, b) => (Date.parse(a.ts) - Date.parse(b.ts)) || (a._line ?? 0) - (b._line ?? 0);
 
@@ -124,6 +129,7 @@ export function replay({ config, concepts, questions, events, now = new Date(), 
       recall: recall == null ? null : round(recall, 4),
       mastery,
       ...gapOf(h, lastLesson.get(c.id)),
+      label: labelOf(h, recall, lastLesson.get(c.id), qById, now),
       archived: focus.conceptArchived(c.id),
       priority: focus.priorityOf(c.id),
       // Archived concepts keep their schedule but are never due.
@@ -170,6 +176,7 @@ export function replay({ config, concepts, questions, events, now = new Date(), 
       archived: focus.topicArchived(c.topic), priority: focus.topicPriority(c.topic), archived_concepts: 0 });
     if (s.archived) t.archived_concepts++;
     t.concepts++; t[s.mastery]++;
+    (t.labels ??= {})[s.label] = (t.labels[s.label] ?? 0) + 1;
     if (s.attempts > 0) t.started = (t.started ?? 0) + 1;
     if (s.recall != null) { t.recall_sum += s.recall; t.recall_n++; }
     if (s.due_now) t.due_now++;
@@ -204,7 +211,8 @@ export function replay({ config, concepts, questions, events, now = new Date(), 
   };
   const stats = {
     v: 1, generated: isoLocal(now), today,
-    streak: { ...streak, threshold, today_count: dayCount(days[today]) },
+    streak: { ...streak, threshold, today_count: dayCount(days[today]),
+      days_away: attempts.length ? daysBetween(attempts.at(-1).day, today) : null },
     totals: {
       attempts: attempts.length, pending,
       due_now: Object.values(conceptState).filter(s => s.due_now).length,
@@ -313,6 +321,19 @@ function gapOf(h, lesson) {
   if (fixed) out.rest_until = isoLocal(new Date(Date.parse(lesson.ts) + REST_DAYS * 86400e3));
   else out.gap = { attempt_id: last.attempt_id, question_id: last.question_id, ts: last.ts };
   return out;
+}
+
+/**
+ * How ready the learner is to talk about a concept:
+ * new (never asked), gap (missed, not fixed), rusty (missed last time or probably fading),
+ * ready (a good written answer in the last month: could discuss it in an interview), else solid.
+ */
+function labelOf(h, recall, lesson, qById, now) {
+  if (!h.length) return 'new';
+  if (gapOf(h, lesson).gap) return 'gap';
+  if (h.at(-1).score < MISS || recall < RUSTY) return 'rusty';
+  const written = x => ['short', 'long'].includes(qById.get(x.question_id).type) && x.score >= READY_SCORE && now - Date.parse(x.ts) < READY_DAYS * 86400e3;
+  return h.some(written) ? 'ready' : 'solid';
 }
 
 function groupByTopic(perConcept, topicOf) {

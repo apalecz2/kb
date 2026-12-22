@@ -100,7 +100,7 @@ export function registerApi(router, { store, jobs, automation, hub, usage }) {
     return {
       scope: formatScope(scope), size, mix, concepts: ids.length, plan: plan.plan,
       // What the session would ask, in order: lets the start screen show why.
-      items: plan.items.map(({ question_id, concept_id, reason, topic, detail }) => ({ question_id, concept_id, reason, topic, detail })),
+      items: plan.items.map(({ question_id, concept_id, reason, topic, detail, warmup }) => ({ question_id, concept_id, reason, topic, detail, warmup })),
       due: ids.filter(id => s.state.concepts[id]?.due_now).length,
       fresh: ids.filter(id => !s.state.concepts[id]?.attempts).length,
       ready: plan.items.length, fixes: Math.min(plan.fixes.length, MAX_FIXES), short_topics: plan.items.length < size ? shortTopics(s, plan, scope) : [],

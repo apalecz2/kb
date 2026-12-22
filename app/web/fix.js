@@ -18,7 +18,7 @@ export function clip(text, words = MAX_WHY_WORDS) {
 }
 
 /** The missed idea, as short as it can be. Two points at most; the rest is under "More". */
-function ideaHtml({ question: q, missed, lesson }) {
+function ideaHtml({ question: q, missed, lesson }, teach = false) {
   const [why, moreWhy] = clip(q.explanation);
   const extra = [];
   let main;
@@ -30,22 +30,23 @@ function ideaHtml({ question: q, missed, lesson }) {
     extra.push(md(q.explanation));
   }
   if (['mc', 'cloze'].includes(q.type) && moreWhy) extra.push(md(moreWhy));
-  if (lesson) extra.push(`<div class="section-label">From your notes</div>${md(lesson)}`);
-  return `<div class="idea">${main}</div>${extra.length ? `<details class="idea-more small"><summary>More</summary>${extra.join('')}</details>` : ''}`;
+  if (lesson) extra[teach ? 'unshift' : 'push'](`<div class="section-label">From your notes</div>${md(lesson)}`);
+  return `<div class="idea">${main}</div>${extra.length ? `<details class="idea-more small"${teach ? ' open' : ''}><summary>${teach ? 'The short lesson' : 'More'}</summary>${extra.join('')}</details>` : ''}`;
 }
 
 /**
  * Show a fix card in `box`. `cover` (optional) is an element holding the answer, hidden along with
  * the idea once the learner starts writing, so they recall it instead of copying it.
+ * `teach` opens the note section straight away, for material that is new or rusty.
  * Calls onDone('fixed' | 'skipped') once that is saved.
  */
-export function showFix(box, fix, { title = 'Not quite', showQuestion = false, cover = null, onDone }) {
+export function showFix(box, fix, { title = 'Not quite', showQuestion = false, cover = null, teach = false, onDone }) {
   const turns = [];
   let busy = false;
   box.innerHTML = `<div class="fix">
     <h2 class="fix-title">${h(title)}</h2>
     ${showQuestion ? `<div class="fix-q">${promptHtml(fix.question)}</div>` : ''}
-    <div class="fix-idea">${ideaHtml(fix)}</div>
+    <div class="fix-idea">${ideaHtml(fix, teach)}</div>
     <button class="ghost small hidden" data-peek>Peek at the answer</button>
     <div class="fix-chat" aria-live="polite"></div>
     <div class="fix-say">

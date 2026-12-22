@@ -73,3 +73,22 @@ test('a concept missed again and again gets an easier question next', () => {
   assert.equal(k.state.concepts['a.one'].stuck, true);
   assert.equal(session(k, { size: 1 }).items[0].question_id, 'q9');
 });
+
+test('labels say how ready a concept is, and the question type follows', () => {
+  const kp = [{ point: 'p', concept: 'a.one' }];
+  const qs = [mc('q1', ['a.one']), mc('q4', ['a.one']), { id: 'sh', type: 'short', concepts: ['a.one'], key_points: kp }, { id: 'sh2', type: 'short', concepts: ['a.one'], key_points: kp }, { id: 'lo', type: 'long', concepts: ['a.one'], key_points: kp }];
+  const written = (id, q, d) => ({ type: 'attempt', id, question_id: q, session_id: 's', ts: ago(d), response: 'x', self_points: [0], needs_review: true, confidence: 2 });
+  const at = events => { const k = run(events, [concept('a.one')], qs); return [k.state.concepts['a.one'].label, session(k, { size: 1 }).items[0]?.question_id]; };
+  assert.deepEqual([at([])[0], ['q1', 'q4'].includes(at([])[1])], ['new', true]);
+  assert.deepEqual(at([attempt('t1', 'q1', false, 1)]), ['gap', undefined]);
+  assert.equal(at([attempt('t1', 'q1', false, 5), lesson('l1', 't1', 4)])[0], 'rusty', 'fixed, but not proven yet');
+  assert.ok(['sh', 'sh2'].includes(at([attempt('t1', 'q1', true, 1)])[1]), 'solid: say it briefly');
+  assert.equal(at([attempt('t1', 'q1', true, 1)])[0], 'solid');
+  assert.deepEqual(at([written('t1', 'sh', 1)]), ['ready', 'lo']);
+});
+
+test('sessions open with quick questions on new or rusty concepts', () => {
+  const ids = Array.from({ length: 8 }, (_, i) => `a.w${i}`);
+  const s = session(run([], ids.map(concept), ids.map((id, i) => (i < 6 ? mc(`q${i}`, [id]) : { id: `q${i}`, type: 'short', concepts: [id], key_points: [] }))));
+  assert.deepEqual(s.items.map(i => !!i.warmup), [true, true, true, true, false, false, false, false]);
+});

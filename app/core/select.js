@@ -20,6 +20,8 @@ const MAX_FOLLOWUPS = 2;
 const MISSED_SHARE = 0.2;
 const MISSED_DAYS = 7;
 export const MAX_FIXES = 3;
+const MAX_WARMUP = 4;
+const LONG_SHARE = 0.2;
 
 export const sessionSettings = config => ({ ...SESSION_DEFAULTS, ...(config?.session ?? {}) });
 export const parseMix = m => (MIXES.includes(m) ? m : 'balanced');
@@ -188,7 +190,16 @@ export function openFixes(conceptIds, state) {
   return [...out.values()].sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts));
 }
 
-const EASE = { mc: 0, cloze: 0, short: 1, long: 2 };
+/**
+ * Which kind of question suits a concept now, best first: recognise or complete it while it is weak,
+ * explain it briefly once it is solid, discuss it at length once it is ready.
+ */
+const LADDER = {
+  weak: { mc: 0, cloze: 0, short: 1, long: 2 },
+  solid: { short: 0, long: 1, mc: 2, cloze: 2 },
+  ready: { long: 0, short: 1, mc: 2, cloze: 2 },
+};
+const QUICK = ['mc', 'cloze'];
 
 /**
  * Build a session. A concept with an open gap is never asked: it comes back in `fixes`, to be
@@ -220,6 +231,8 @@ export function buildSession({ scope, size, mix = 'balanced', concepts, question
   const drills = openDrills(questions, state);
   let active = activeQuestions(questions, state);
   if (scope.kind === 'source') active = active.filter(q => questionFromSource(q, scope.value));
+
+  const byQuestion = new Map(active.map(q => [q.id, q]));
 
   // Questions per canonical concept.
   const qsFor = new Map();
@@ -290,6 +303,7 @@ export function buildSession({ scope, size, mix = 'balanced', concepts, question
   const qj = q => qJitter.get(q.id) ?? qJitter.set(q.id, random()).get(q.id);
   const picked = [], usedQ = new Set();
   // Asked for one concept by name: then practising it is the point.
+  let longLeft = Math.max(1, Math.floor(size * LONG_SHARE)); // each takes minutes
   let missedLeft = scope.kind === 'concept' ? Infinity : Math.max(1, Math.floor(size * MISSED_SHARE));
   // One question per concept per pass, in rank order. Later passes give concepts a second
   // (third, ...) question only while the session is still short and unused questions remain.
@@ -297,14 +311,16 @@ export function buildSession({ scope, size, mix = 'balanced', concepts, question
     const before = picked.length;
     for (const [id, reason] of ranked) {
       if (picked.length >= size) break;
-      const options = (qsFor.get(id) ?? []).filter(q => !usedQ.has(q.id) && eligible(q) && (missedLeft > 0 || !lately(q)));
+      const s = cs(id);
+      const options = (qsFor.get(id) ?? []).filter(q => !usedQ.has(q.id) && eligible(q) && (missedLeft > 0 || !lately(q)) && (q.type !== 'long' || longLeft > 0));
       if (options.length === 0) continue;
       // Follow-ups on missed points first, then never-seen, then the one seen longest ago; ties random.
       const gap = q => (openFollowup(q) ? 0 : 1);
-      // A concept that keeps going wrong gets an easier kind of question first.
-      const ease = q => (cs(id)?.stuck ? EASE[q.type] : 0);
+      const rung = LADDER[s?.stuck ? 'weak' : s?.label] ?? LADDER.weak;
+      const ease = q => rung[q.type];
       options.sort((a, b) => (gap(a) - gap(b)) || (ease(a) - ease(b)) || (lastSeen(state, a) - lastSeen(state, b)) || (qj(a) - qj(b)));
-      const q = options[0], s = cs(id);
+      const q = options[0];
+      if (q.type === 'long') longLeft--;
       usedQ.add(q.id);
       if (lately(q)) missedLeft--;
       picked.push({
@@ -318,7 +334,12 @@ export function buildSession({ scope, size, mix = 'balanced', concepts, question
 
   // Keep first-pass priority ahead of repeats; interleave topics in global scope.
   const first = picked.filter(p => p.pass === 0), rest = picked.filter(p => p.pass > 0);
-  const items = scope.kind === 'all' ? [...interleave(first), ...interleave(rest)] : picked;
+  const ordered = scope.kind === 'all' ? [...interleave(first), ...interleave(rest)] : picked;
+  // Warm-up: open with a few quick questions on new or rusty concepts. A miss there is where a
+  // lesson helps most, and it comes before the questions that build on it.
+  const warm = new Set(ordered.filter(p => !cs(p.concept_id)?.attempts || cs(p.concept_id).label === 'rusty')
+    .filter(p => QUICK.includes(byQuestion.get(p.question_id).type)).slice(0, MAX_WARMUP));
+  const items = [...[...warm].map(p => ({ ...p, warmup: true })), ...ordered.filter(p => !warm.has(p))];
 
   const counts = { followup: 0, due: 0, new: 0, ahead: 0, extra: 0 };
   for (const it of items) counts[it.reason]++;

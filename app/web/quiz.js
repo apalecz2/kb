@@ -22,6 +22,7 @@ const MIX_HELP = {
   new: 'Every new concept in scope comes first, then reviews. The daily limit for new concepts doesn\'t apply.',
   review: 'Only follow-ups and due reviews (and review ahead, if on). No new concepts.',
 };
+const AWAY_DAYS = 7;
 const RECENT_DAYS = [3, 7, 14, 30];
 let kb, session = null, app;
 
@@ -70,7 +71,7 @@ function renderStart(scope, reviews, mix = 'balanced') {
     ${reviews.length ? reviewedPanel(reviews) : ''}
     ${kb.concepts.length ? '' : `<div class="banner warn">No concepts yet. <a href="library.html">Add a source in the Library</a> to build notes and questions.</div>`}
     <section class="card">
-      <h1>Start a quiz</h1>
+      ${kb.stats.streak.days_away >= AWAY_DAYS ? `<h1>Welcome back</h1><p>${plural(kb.config.session_size, 'question')} today; the rest will wait. It starts easy.</p>` : '<h1>Start a quiz</h1>'}
       <div class="form-grid">
         <label for="scope-kind">Scope</label>
         <select id="scope-kind">
@@ -103,10 +104,9 @@ function renderStart(scope, reviews, mix = 'balanced') {
       <div class="row"><button class="primary" id="go">Start</button><span class="muted small" id="status"></span></div>
     </section>
     ${recentCard()}
-    <section class="card">
+    ${kb.stats.streak.days_away >= AWAY_DAYS ? '' : `<section class="card">
       <h2>Due by topic</h2>
-      ${dueTable()}
-    </section>`;
+      ${dueTable()}</section>`}`;
 
   const kind = app.querySelector('#scope-kind'), size = app.querySelector('#size'), mixSel = app.querySelector('#mix');
   mixSel.value = parseMix(mix);
@@ -201,15 +201,16 @@ function renderPlan(p) {
   else if (!p.plan.review_ahead && total < p.size && a.ahead) lines.push(`Review ahead is off, so the session stops at ${total}.`);
   if (c.extra) lines.push(`${plural(c.extra, 'second question')} on concepts already in the session.`);
 
-  box.innerHTML = `<div class="small muted">${plural(p.concepts, 'concept')} in scope · <b>${plural(total, 'question')}</b> planned</div>
-    ${total ? `<div class="plan-bar" role="img" aria-label="${keys.map(k => `${c[k]} ${REASONS[k].label}`).join(', ')}">${keys.map(k =>
+  const summary = [p.fixes && plural(p.fixes, 'fix', 'fixes'), c.due && `${c.due} due`, c.new && `${c.new} new`, c.followup && plural(c.followup, 'follow-up'), c.ahead + c.extra && `${c.ahead + c.extra} extra`].filter(Boolean);
+  box.innerHTML = `<p>${summary.length ? `<b>${summary.join(', ')}</b>.${p.items.some(i => i.warmup) ? ' Starts with a quick warm-up.' : ''}` : 'Nothing is ready to ask here.'}</p>
+    <details class="small"><summary>Why these?</summary>${total ? `<div class="plan-bar" role="img" aria-label="${keys.map(k => `${c[k]} ${REASONS[k].label}`).join(', ')}">${keys.map(k =>
       `<div style="flex:${c[k]};background:${REASONS[k].color}" title="${c[k]} ${h(REASONS[k].label.toLowerCase())}"></div>`).join('')}</div>
     <div class="plan-legend small">${keys.map(k => `<span><i style="background:${REASONS[k].color}"></i>${h(REASONS[k].label)} <b>${c[k]}</b></span>`).join('')}</div>` : ''}
     <ul class="plan-why small">${lines.map(l => `<li>${l}</li>`).join('')}</ul>
-    ${total ? `<details class="small"><summary>Show the plan</summary><div class="table-scroll"><table class="plain fit"><thead><tr><th>#</th><th>Concept</th><th>Why</th></tr></thead><tbody>
+    ${total ? `<div class="table-scroll"><table class="plain fit"><thead><tr><th>#</th><th>Concept</th><th>Why</th></tr></thead><tbody>
       ${p.items.map((it, i) => `<tr><td class="num muted">${i + 1}</td><td>${h(conceptTitle(it.concept_id))}<div class="muted">${h(it.topic)}</div></td>
         <td><span class="reason-dot" style="background:${REASONS[it.reason]?.color}"></span>${h(whyText(it))}</td></tr>`).join('')}
-    </tbody></table></div></details>` : ''}`;
+    </tbody></table></div>` : ''}</details>`;
 }
 
 /** New material by ingest over the last 30 days, with how much of it you've started. */
@@ -370,6 +371,7 @@ function renderQuestion() {
         <span class="muted small">Question ${session.i + 1} of ${session.items.length}</span>
         <span class="chip">${h(item.topic)}</span>
         <span class="chip">${h(TYPE_LABEL[q.type])}</span>
+        ${item.warmup ? '<span class="chip">warm-up</span>' : ''}
         <span class="chip" title="${h(whyText(item))}"><span class="reason-dot" style="background:${REASONS[item.reason]?.color}"></span>${h(REASONS[item.reason]?.chip ?? item.reason)}</span>
         <span class="spacer"></span>
         <button class="ghost small" id="know-btn" title="Archive this concept: stop asking about it">✓ I know this</button>
@@ -525,7 +527,7 @@ async function save(st, extra, rerender = false) {
     if (fix) {
       app.querySelector('#confidence').classList.add('hidden');
       const cover = app.querySelector('#answer');
-      return showFix(box, fix, { title: st.item.reason === 'new' ? 'First look: not yet' : 'Not quite', cover, onDone: outcome => { session.i++; fixed(fix, outcome); } });
+      return showFix(box, fix, { title: st.item.reason === 'new' ? 'First look: not yet' : 'Not quite', cover, teach: !!st.item.warmup, onDone: outcome => { session.i++; fixed(fix, outcome); } });
     }
     if (rerender) {
       box.querySelectorAll('.row').forEach(r => r.remove());
