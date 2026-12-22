@@ -600,7 +600,10 @@ Open `https://<server>.<tailnet>.ts.net:8443` and sign in with the token in `dat
   copies would drift apart.
 - **Back up `deploy/data` every night**, to another disk or machine. Git does not cover it. Copying it while
   the app runs is safe: files are replaced whole or appended to.
-- **Update**: `git pull && docker compose up -d --build`.
+- **Update**: `git pull && docker compose up -d --build`. Or let
+  [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) do it: each push to `main` runs the tests,
+  then joins the tailnet, SSHes in as `deploy` and does the same. Its comment lists the secrets to set.
+  It runs `git pull --ff-only`, so put server-only changes in `deploy/compose.override.yml`, never in tracked files.
 - **Check the data**: `docker compose exec kb node app/cli.js validate --root /data`.
 - **Models**: where a model setting is `null`, the runner profile's model is used (`kb-read` in its
   `profiles.yaml` for planning, ingesting and generating).

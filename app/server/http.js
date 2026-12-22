@@ -123,6 +123,11 @@ export function createHttpServer(router, { token }) {
         }
         return send(res, 200, loginPage(), { 'Content-Type': 'text/html; charset=utf-8' });
       }
+      // Without a token the server only listens on localhost; refuse other Host names so a
+      // DNS-rebinding page (evil.com pointed at 127.0.0.1) cannot use it.
+      if (!token && !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(req.headers.host ?? '')) {
+        return send(res, 403, { error: 'Unknown Host. Open the app at http://localhost' });
+      }
       if (!tokenOk(req, token) && url.pathname !== '/style.css') {
         if (url.pathname.startsWith('/api/')) return send(res, 401, { error: 'Sign in first' });
         res.writeHead(302, { Location: '/login' });

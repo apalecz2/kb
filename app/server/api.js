@@ -262,7 +262,8 @@ export function registerApi(router, { store, jobs, automation, hub, usage }) {
     await store.repo.mkdir(PATHS.uploads);
     let seen = 0;
     req.on('data', c => { seen += c.length; if (seen > UPLOAD_LIMIT) req.destroy(new Error('too large')); });
-    await pipeline(req, createWriteStream(store.repo.abs(rel)));
+    try { await pipeline(req, createWriteStream(store.repo.abs(rel))); }
+    catch (e) { await store.repo.remove(rel).catch(() => {}); throw e; } // no partial files left behind
     return { upload: { id, name, size: seen } };
   });
 

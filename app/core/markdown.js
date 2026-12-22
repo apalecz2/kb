@@ -62,7 +62,6 @@ export function formatFrontmatter(meta) {
 
 export function parseFrontmatter(src) {
   src = String(src).replace(/\r\n/g, '\n');
-  src = String(src).replace(/\r\n/g, '\n');
   const m = src.match(/^---\n([\s\S]*?)\n---\n?/);
   if (!m) return { meta: {}, body: src };
   const meta = {};

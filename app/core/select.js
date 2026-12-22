@@ -14,7 +14,6 @@ export const SCOPE_KINDS = ['topic', 'concept', 'source', 'recent'];
 export const MIXES = ['balanced', 'new', 'review'];
 /** Defaults for config.session. */
 export const SESSION_DEFAULTS = { new_share: 0.4, new_per_day: 20, new_order: 'recent', review_ahead: true };
-export const NEW_ORDERS = ['recent', 'oldest', 'random'];
 
 export const sessionSettings = config => ({ ...SESSION_DEFAULTS, ...(config?.session ?? {}) });
 export const parseMix = m => (MIXES.includes(m) ? m : 'balanced');

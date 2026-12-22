@@ -513,8 +513,11 @@ async function save(st, extra, rerender = false) {
     next.addEventListener('click', () => { session.i++; renderQuestion(); });
     next.focus();
   } catch (e) {
-    box.querySelectorAll('button').forEach(b => (b.disabled = false));
-    box.insertAdjacentHTML('afterbegin', `<div class="banner bad">Could not save this attempt: ${h(e.message)}</div>`);
+    // Next has no handler until a save succeeds, so offer a retry rather than a dead button.
+    box.querySelector('#save-error')?.remove();
+    box.insertAdjacentHTML('afterbegin', `<div class="banner bad" id="save-error">Could not save this attempt: ${h(e.message)}
+      <button class="small" id="retry-save">Try again</button></div>`);
+    box.querySelector('#retry-save').addEventListener('click', () => { box.querySelector('#save-error').remove(); save(st, extra, rerender); });
   }
 }
 

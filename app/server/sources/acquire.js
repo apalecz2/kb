@@ -235,7 +235,8 @@ async function fromGitHub(p) {
         if (e.name.startsWith('.')) continue;
         const f = path.join(d, e.name);
         if (e.isDirectory()) await walk(f);
-        else if (DOC_EXT.includes(path.extname(e.name).toLowerCase())) found.push(f);
+        // isFile() is false for symlinks, which could point anywhere on this machine.
+        else if (e.isFile() && DOC_EXT.includes(path.extname(e.name).toLowerCase())) found.push(f);
       }
     };
     try { await walk(base); } catch { throw new Error(`No folder "${sub}" in ${repo}`); }
@@ -284,6 +285,12 @@ export async function acquire(ctx, { store }) {
   const handler = HANDLERS[p.kind];
   if (!handler) throw new Error(`Unknown source kind ${p.kind}`);
   ctx.progress(`Fetching ${p.kind}`);
+  try { return await addSource(ctx, store, p, handler); }
+  // The upload is copied into sources/ on success and is useless on failure: remove it either way.
+  finally { if (p.upload?.id) await store.repo.remove(`${PATHS.uploads}/${p.upload.id}`).catch(() => {}); }
+}
+
+async function addSource(ctx, store, p, handler) {
   const got = await handler(p, store.repo, ctx.signal);
   const kind = got.kind ?? (p.kind === 'file' ? 'text' : p.kind);
   const total = got.files.reduce((n, f) => n + Buffer.byteLength(f.data), 0);
@@ -291,7 +298,7 @@ export async function acquire(ctx, { store }) {
 
   let entry;
   await store.updateSources(async doc => {
-    const id = uniqueId(p.id || got.title, new Set(doc.sources.map(s => s.id)));
+    const id = uniqueId(got.title, new Set(doc.sources.map(s => s.id)));
     const dir = `${PATHS.sourceDir}/${id}`;
     for (const f of got.files) await store.repo.writeBytes(`${dir}/${f.name}`, typeof f.data === 'string' ? Buffer.from(f.data, 'utf8') : f.data);
     entry = {
@@ -304,7 +311,6 @@ export async function acquire(ctx, { store }) {
     doc.sources.push(entry);
     return doc;
   });
-  if (p.upload?.id) await store.repo.remove(`${PATHS.uploads}/${p.upload.id}`).catch(() => {});
   return { summary: `Added source "${entry.title}"`, result: { source_id: entry.id } };
 }
 

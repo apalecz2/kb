@@ -3,6 +3,7 @@
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -316,6 +317,37 @@ describe('server', () => {
     assert.equal((await GET('/api/notes?path=notes/../config.json')).status, 400);
     assert.equal((await GET('/%2e%2e/config.json')).status, 404);
     assert.equal((await GET('/api/sources/widget-handbook/text?file=config.json')).status, 400);
+  });
+
+  test('a draft that no longer fits the knowledge base is not approved', async () => {
+    await POST('/api/sources', { kind: 'text', title: 'Stale Notes', text: '# Stale\n\nText.', topic: 'tools/stale' });
+    await app.jobs.idle();
+    const ing = await POST('/api/sources/stale-notes/ingest', { topic: 'tools/stale' });
+    await app.jobs.idle();
+    const draftId = app.jobs.get(ing.data.job.id).result.draft_id;
+    // Meanwhile a Claude Code session writes notes/tools/stale.md with a heading a concept points
+    // to. The draft rewrites that note without the heading.
+    await fs.mkdir(path.join(root, 'notes/tools'), { recursive: true });
+    await fs.writeFile(path.join(root, 'notes/tools/stale.md'),
+      '---\ntopic: tools/stale\nconcepts: [stale.kept]\nsources: [stale-notes]\n---\n# Stale\n\n## Kept heading\n\nText [@stale-notes].\n');
+    const doc = JSON.parse(await fs.readFile(path.join(root, 'concepts.json'), 'utf8'));
+    doc.concepts.push({ id: 'stale.kept', title: 'Kept', topic: 'tools/stale', related: [], note: 'notes/tools/stale.md#kept-heading', sources: ['stale-notes'] });
+    await fs.writeFile(path.join(root, 'concepts.json'), JSON.stringify(doc, null, 2));
+    assert.deepEqual((await GET('/api/kb')).data.errors, []);
+
+    const r = await POST(`/api/drafts/${draftId}/approve`, {});
+    assert.equal(r.status, 409);
+    assert.ok(r.data.details.some(e => e.includes('#kept-heading')), JSON.stringify(r.data.details));
+    assert.match(await fs.readFile(path.join(root, 'notes/tools/stale.md'), 'utf8'), /## Kept heading/, 'the note was not overwritten');
+    assert.equal((await GET(`/api/drafts/${draftId}`)).data.draft.status, 'pending');
+  });
+
+  test('without a token, only localhost Host names are served (DNS rebinding)', async () => {
+    const status = host => new Promise((resolve, reject) => {
+      http.get(`${base}/api/kb`, { headers: { Host: host } }, res => { res.resume(); resolve(res.statusCode); }).on('error', reject);
+    });
+    assert.equal(await status(`evil.example:${new URL(base).port}`), 403);
+    assert.equal(await status(`localhost:${new URL(base).port}`), 200);
   });
 
   test('writes from another origin are refused', async () => {
