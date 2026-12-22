@@ -65,8 +65,8 @@ notes and questions.
 3. **Review the draft and approve it.** Nothing is added to the knowledge base until you do.
    Approving can also generate the first questions.
 4. **Quiz.** Answer, rate your confidence, see the answer, self-grade written answers.
-5. **Claude grades written answers** as soon as the session ends. Feedback appears on the
-   summary screen within a minute or so.
+5. **Fix what you missed**, one short card at a time. Claude grades written answers while you
+   carry on, and anything it finds joins the cards at the end.
 6. **Repeat daily.** Due concepts come back on an FSRS schedule. Topics running low on fresh
    questions are topped up automatically, and flagged questions are rewritten.
 
@@ -268,8 +268,8 @@ off in **Settings**.
 
 ### Start screen
 
-- **Reviewed since last time**: Claude's grades that arrived after you left, with your answer.
-  **Dismiss** hides them.
+- **Claude graded N answers since last time**: open it to read them. Misses come back as fix cards
+  anyway, so you don't have to.
 - **Scope**:
   - *All topics*: interleaved.
   - *One topic*: includes subtopics.
@@ -346,7 +346,7 @@ concepts are left out. In *All topics*, topics take turns.
 4. **Next**.
 
 Each answer is saved as soon as it's graded, so closing the tab mid-session loses nothing.
-Pending written answers are still graded after `automation.review.idle_seconds`.
+Written answers are graded `automation.review.idle_seconds` after you save them.
 
 **⚑ Flag** reports a wrong, ambiguous or badly written question. It isn't asked again until it's
 rewritten. **End session** goes to the summary.
@@ -359,11 +359,31 @@ rewritten. **End session** goes to the summary.
 | `⌘/Ctrl + Enter` in a written answer | Move to confidence |
 | `Enter` | Next question, once saved |
 
+### Fixing a miss
+
+A miss opens a **fix card** instead of a page of feedback: the idea in a few lines, then a box to
+say it in your own words. The answer hides while you write. **Check** shows both side by side.
+
+- **Stuck?** *Explain it differently*, *Show an example* or *Ask something* gets a short reply from a
+  Claude tutor that hints before it tells (at most 6 messages per miss).
+- **Later** keeps it for the end of the session, then for your next one.
+- Three questions after a fix, the point comes back once as a **quick recall**.
+
+What this changes about what you're asked (`gapOf` in `core/replay.js`, `buildSession` in `core/select.js`):
+
+- A concept whose latest answer scored under 50% has an **open gap**. It's offered as a fix and never
+  asked as a quiz question until you've fixed it.
+- Once fixed it rests for 2 days.
+- Concepts missed in the last 7 days fill at most a fifth of a session, and at most 2 questions are
+  follow-ups (none on the day they were written).
+- After 3 misses in the last 5 tries, the tutor opens straight away, and the next question is an easier type.
+- A fix counts as an answer for your **streak**, once per miss. It never changes accuracy or the
+  spaced-repetition schedule. It's stored as a `lesson` event in `log/attempts.jsonl`.
+
 ### Summary
 
-Your score (provisional until Claude has graded), concepts to revisit with links to their notes,
-every question with its grade, and **Claude's feedback** on each written answer. The feedback
-appears on this screen as soon as grading finishes.
+One line on how it went, then up to 3 remaining fixes, one at a time. Every question with Claude's
+feedback, the full rubric and **Dispute this grade** is under **Details**.
 
 ## Long answers without the treadmill
 
@@ -374,8 +394,8 @@ slow and mostly re-practises what you already know, so long answers work differe
 - **Mostly right counts.** Hitting `long_answer.full_at` of the points (default 75%, e.g. 3 of 4)
   schedules the concept as a success. Below that it comes back sooner, as usual.
 - **Missed points become follow-ups.** In the same grading call, Claude writes a short
-  standalone question for each point you missed (skipping trivia). They appear under
-  "Claude's feedback" and come up in your next sessions, ahead of other questions on that concept.
+  standalone question for each point you missed (skipping trivia). They come up from
+  the next day, at most 2 per session, ahead of other questions on that concept.
 - **The long question rests.** It isn't asked again until its follow-ups are answered fully
   right, and then not for `long_answer.repeat_days` (default 30). When it returns, it checks that
   you can put the pieces together again.
@@ -399,8 +419,9 @@ These settings live in `focus.json`.
 
 ## Grading
 
-When a session ends, every pending written answer is sent to Claude in **one call** (batches of
-`review.chunk_size`). Claude gets no tools. **It never sets the score**: the server computes it
+A few seconds after you save a written answer, everything pending is sent to Claude in **one call**
+(batches of `review.chunk_size`). Grading has its own queue, so question writing never holds it up.
+To use fewer, larger calls, raise `automation.review.idle_seconds`. Claude gets no tools. **It never sets the score**: the server computes it
 from the points. Invalid replies are retried once; anything still invalid stays pending for the
 next run.
 
@@ -527,8 +548,8 @@ show it. Run `/usage` in Claude Code for that. The status shown is as of the las
 | `mastered_stability_days` | 21 | Stability for "mastered" |
 | `fsrs.request_retention` | 0.9 | Target recall |
 | `fsrs.maximum_interval` | 365 | Longest interval in days |
-| `automation.review.enabled` | true | Grade automatically after sessions |
-| `automation.review.idle_seconds` | 120 | Grade pending answers after this long without new ones |
+| `automation.review.enabled` | true | Grade written answers automatically |
+| `automation.review.idle_seconds` | 5 | Grade pending answers after this long without new ones |
 | `automation.topup.enabled` | true | Top up topics after sessions |
 | `automation.topup.min_ready` / `n` / `cooldown_hours` | 5 / 10 / 12 | When, how many, how often |
 | `automation.rewrite_flagged` | true | Rewrite flagged questions after sessions |

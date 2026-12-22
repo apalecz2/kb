@@ -98,6 +98,9 @@ function runLocal({ prompt, schema, cwd, tools = [], allowed = [], model = null,
       const text = String(result?.result ?? stderr ?? buf);
       if (!result || result.is_error || result.subtype !== 'success') {
         const limited = limit?.status === 'rejected' || /usage limit|limit reached|rate limit|out of (credits|usage)/i.test(text);
+        if (/not logged in|please run \/login|invalid api key|authentication_error/i.test(text)) {
+          return finish(Object.assign(new Error('Claude is signed out. Run `claude` in a terminal and log in, then try again.'), { signedOut: true }));
+        }
         if (limited) {
           const resetsAt = limit?.resetsAt ? limit.resetsAt * 1000 : Number(text.match(/\|(\d{10})\b/)?.[1] ?? 0) * 1000 || Date.now() + 15 * 60_000;
           return finish(Object.assign(new Error(`Claude usage limit reached; resets ${new Date(resetsAt).toLocaleString()}`), { rateLimited: true, resetsAt, limit }));

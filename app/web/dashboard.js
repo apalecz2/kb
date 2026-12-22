@@ -1,6 +1,6 @@
 import { topbar, boot, issuesBanner, escapeHtml as h, pct, noteHref, action, toast, activeJobs, dayName, streakRepairBanner } from './common.js';
 import { api, on, onKbChange } from './api.js';
-import { addDays, isoWeek, daysBetween } from '/core/util.js';
+import { addDays, isoWeek, daysBetween, dayCount } from '/core/util.js';
 import { conceptIndex } from '/core/schema.js';
 import { forceGraph } from './graphview.js';
 
@@ -49,7 +49,7 @@ function render() {
         <div class="sub" id="pending-sub"></div></div>
     </div>
 
-    <section class="card"><h2>Activity</h2><p class="desc">Questions answered per day, last 12 months</p>
+    <section class="card"><h2>Activity</h2><p class="desc">Answers and fixed misses per day, last 12 months</p>
       <div class="heatmap" id="heatmap"></div></section>
 
     <div class="grid2">
@@ -136,7 +136,7 @@ function heatmap() {
   let rects = '', months = '', lastMonth = '';
   for (let d = first, i = 0; d <= today; d = addDays(d, 1), i++) {
     const col = Math.floor(i / 7), row = i % 7;
-    const n = days[d]?.attempts ?? 0, b = bucket(n);
+    const n = dayCount(days[d]), b = bucket(n);
     rects += `<rect x="${col * step + 28}" y="${row * step + 16}" width="${cell}" height="${cell}" rx="2"
       fill="${b == null ? 'var(--empty)' : seq(b)}" ${ring[status[d]] ?? ''} data-d="${d}" data-n="${n}"/>`;
     const m = d.slice(0, 7);
@@ -157,7 +157,7 @@ function heatmap() {
     if (!r) return hideTip();
     const d = r.dataset.d, n = Number(r.dataset.n), info = days[d];
     const date = new Date(d + 'T00:00:00Z').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
-    showTip(e, `<b>${n} question${n === 1 ? '' : 's'}</b> · ${date}${status[d] && status[d] !== 'met' ? `<br>${STATUS_TEXT[status[d]] ?? ''}` : ''}${info?.final ? `<br><span class="muted">${pct(info.score_sum / info.final)} accuracy${info.pending ? `, ${info.pending} pending` : ''}</span>` : ''}`);
+    showTip(e, `<b>${info?.attempts ?? 0} answered${info?.fixes ? `, ${info.fixes} fixed` : ''}</b> · ${date}${status[d] && status[d] !== 'met' ? `<br>${STATUS_TEXT[status[d]] ?? ''}` : ''}${info?.final ? `<br><span class="muted">${pct(info.score_sum / info.final)} accuracy${info.pending ? `, ${info.pending} pending` : ''}</span>` : ''}`);
   });
   svg.addEventListener('mouseleave', hideTip);
   qs('#heatmap').scrollLeft = 99999;

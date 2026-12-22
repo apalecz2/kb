@@ -1,6 +1,6 @@
 // Background work the server starts on its own, per config.automation:
-// - review: grade pending answers when a session ends, or after idle_seconds without new answers
-//   (so closing the tab mid-session still gets them graded), and at startup.
+// - review: grade pending answers idle_seconds after the last one, so results arrive while the
+//   session goes on; also when a session ends, and at startup.
 // - topup: after a session, generate questions for any topic it touched whose ready questions
 //   dropped below min_ready, at most once per cooldown_hours per topic.
 // - rewrite_flagged: the same generate run also rewrites that topic's flagged questions.
@@ -8,7 +8,7 @@
 import { pendingAttempts } from './tasks/review.js';
 
 export const AUTOMATION_DEFAULTS = {
-  review: { enabled: true, idle_seconds: 120 },
+  review: { enabled: true, idle_seconds: 5 },
   topup: { enabled: true, min_ready: 5, n: 10, cooldown_hours: 12 },
   rewrite_flagged: true,
   save_quota: true,

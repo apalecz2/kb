@@ -25,6 +25,7 @@ process.stdin.on('end', async () => {
   else if (props.questions) out = generate();
   else if (props.parts) out = plan();
   else if (props.notes) out = ingest();
+  else if (props.understood) out = { reply: 'Think of it another way.', question: 'So what happens next?', understood: false };
   else out = {};
   emit({ type: 'system', subtype: 'init', model: 'fake-model' });
   emit({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', resetsAt: Math.ceil(Date.now() / 1000) + 3600, rateLimitType: 'five_hour', overageStatus: 'rejected', isUsingOverage: false } });

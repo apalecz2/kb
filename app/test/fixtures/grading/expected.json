@@ -126,12 +126,9 @@
     {
       "scope": "all",
       "size": 5,
-      "items": [
-        "q-0002"
-      ],
+      "items": [],
       "shortage": {
-        "t/a": 1,
-        "t/b": 1
+        "t/a": 1
       }
     }
   ]

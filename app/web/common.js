@@ -19,6 +19,7 @@ export function topbar(current) {
   document.body.append(toasts);
 
   on('job', j => {
+    if (j.kind === 'tutor') return; // the card that asked shows it
     const was = active.get(j.id);
     if (j.status === 'queued' || j.status === 'running') active.set(j.id, j);
     else {
@@ -30,7 +31,7 @@ export function topbar(current) {
   on('usage', renderLimit);
   on('open', async () => {
     try { renderLimit(await api.usage()); } catch { /* optional */ }
-    try { const { jobs } = await api.jobs(); active.clear(); for (const j of jobs) if (j.status === 'queued' || j.status === 'running') active.set(j.id, j); renderPill(); }
+    try { const { jobs } = await api.jobs(); active.clear(); for (const j of jobs) if (j.kind !== 'tutor' && (j.status === 'queued' || j.status === 'running')) active.set(j.id, j); renderPill(); }
     catch { /* offline; the stream retries */ }
   });
 }
@@ -64,7 +65,7 @@ function renderPill() {
 }
 
 function notifyFinished(j) {
-  if (j.status === 'cancelled') return;
+  if (j.status === 'cancelled' || (j.status === 'done' && ['review', 'generate'].includes(j.kind) && j.reason !== 'manual')) return;
   const ok = j.status === 'done';
   const link = j.result?.draft_id ? `library.html?draft=${encodeURIComponent(j.result.draft_id)}`
     : j.result?.source_id && j.kind !== 'ingest' ? `library.html?source=${encodeURIComponent(j.result.source_id)}` : `activity.html?job=${encodeURIComponent(j.id)}`;
@@ -116,7 +117,7 @@ export function dayName(day) {
 /** Banner for a streak at risk: a missed day that can still be repaired. */
 export function streakRepairBanner(streak) {
   const r = streak?.repair;
-  if (!r) return '';
+  if (!r || !streak.current) return ''; // nothing to save
   const lastChance = dayName(r.deadline) === 'today';
   const more = r.more_today > 0 ? `Answer <b>${r.more_today} more</b> today` : 'Keep going';
   const when = lastChance ? ' Today is the last day to repair it.' : ` You can also make it up by the end of ${dayName(r.deadline)}.`;

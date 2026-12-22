@@ -1,7 +1,8 @@
-import { topbar, boot, issuesBanner, escapeHtml as h, pct, plural, noteHref, localGet, localSet, action, toast, activeJobs, streakRepairBanner } from './common.js';
+import { topbar, boot, issuesBanner, escapeHtml as h, pct, plural, localGet, localSet, action, toast, activeJobs, streakRepairBanner } from './common.js';
 import { api, on, onKbChange } from './api.js';
-import { parseScope, formatScope, parseMix } from '/core/select.js';
+import { parseScope, formatScope, parseMix, MAX_FIXES } from '/core/select.js';
 import { dayOf, daysBetween } from '/core/util.js';
+import { showFix, showRecall } from './fix.js';
 import { clozeMatches, rubricOf, MISS, FULL } from '/core/grade.js';
 import { renderMarkdown } from '/core/markdown.js';
 
@@ -123,7 +124,7 @@ function renderStart(scope, reviews, mix = 'balanced') {
       const n = Number(size.value) || kb.config.session_size;
       const p = await api.preview(formatScope(currentScope()), n, mixSel.value);
       renderPlan(p);
-      app.querySelector('#go').disabled = p.ready === 0;
+      app.querySelector('#go').disabled = p.ready === 0 && !p.fixes;
       renderShortage(p.short_topics, n - p.ready);
     }, 120);
   };
@@ -138,7 +139,7 @@ function renderStart(scope, reviews, mix = 'balanced') {
     markReviewsSeen(reviews[0]?.ts);
     await beginSession(sc, Number(size.value) || kb.config.session_size, mixSel.value);
   });
-  app.querySelector('#dismiss-reviews')?.addEventListener('click', () => { markReviewsSeen(reviews[0]?.ts); app.querySelector('#reviewed').remove(); });
+  app.querySelector('#reviewed')?.addEventListener('toggle', () => markReviewsSeen(reviews[0]?.ts));
 }
 
 // ---------------------------------------------------------------- session plan
@@ -177,6 +178,8 @@ function renderPlan(p) {
     box.innerHTML = `<p class="small muted">${p.scope.startsWith('recent:') ? `Nothing was added in the last ${p.scope.slice(7)} days. Try a longer period.` : 'No concepts in scope.'}</p>`;
     return;
   }
+  if (p.fixes) lines.push(`${plural(p.fixes, 'miss', 'misses')} to fix first, so you aren't quizzed on ${p.fixes === 1 ? 'it' : 'them'} again yet.`);
+  if (p.plan.resting) lines.push('Concepts you just fixed are resting for a couple of days.');
   if (c.followup) lines.push(`${plural(c.followup, 'follow-up')} on points you missed in long answers.`);
   if (a.due || p.plan.due_short) {
     let t = `${c.due} of ${plural(a.due, 'due review')}, lowest predicted recall first.`;
@@ -272,14 +275,9 @@ function dueTable() {
   </tbody></table>`;
 }
 
+/** Grades that arrived after the learner left: one line, opened on request. Misses come back as fixes. */
 function reviewedPanel(reviews) {
-  const differ = reviews.filter(r => r.differs).length;
-  return `<section class="card" id="reviewed">
-    <div class="row"><h2 style="margin:0">Reviewed since last time</h2><span class="spacer"></span>
-      <button class="ghost small" id="dismiss-reviews">Dismiss</button></div>
-    <p class="muted small">${plural(reviews.length, 'review')}${differ ? `, ${differ} where Claude's grade differs from yours` : ', all agreeing with your self-grade'}. Claude's grade is final; flag the question if the rubric itself is wrong.</p>
-    ${reviews.map(reviewItem).join('')}
-  </section>`;
+  return `<details class="card" id="reviewed"><summary>Claude graded ${plural(reviews.length, 'answer')} since last time</summary>${reviews.map(reviewItem).join('')}</details>`;
 }
 
 function reviewItem(r) {
@@ -331,12 +329,35 @@ document.addEventListener('click', e => {
 
 async function beginSession(scope, size, mix) {
   const s = await api.startSession(formatScope(scope), size, mix);
-  session = { ...s, i: 0, results: [], done: false };
+  // recalls: fixed points to bring back once, after a few more questions. putOff: not offered again today.
+  session = { ...s, i: 0, results: [], done: false, startFixes: [...s.fixes], recalls: [], putOff: new Set(), endFixes: 0 };
+  next();
+}
+
+/** Questions between fixing a miss and recalling it. */
+const RECALL_AFTER = 3;
+
+/** What comes next: fixes left from earlier sessions, a recall that is due, a question, or the end. */
+function next() {
+  session.current = null;
+  const step = show => { app.innerHTML = '<section class="card" id="qcard"></section>'; show(app.querySelector('#qcard')); scrollTo(0, 0); };
+  if (session.startFixes.length) {
+    const fix = session.startFixes.shift();
+    return step(box => showFix(box, fix, { title: 'Fix this before the quiz', showQuestion: true, onDone: outcome => fixed(fix, outcome) }));
+  }
+  const over = session.i >= session.items.length;
+  const r = session.recalls.findIndex(x => over || x.at <= session.i);
+  if (r >= 0) return step(box => showRecall(box, session.recalls.splice(r, 1)[0].fix, { onDone: next }));
+  if (over) return finish();
   renderQuestion();
 }
 
+function fixed(fix, outcome) {
+  if (outcome === 'fixed') session.recalls.push({ fix, at: session.i + RECALL_AFTER });
+  next();
+}
+
 function renderQuestion() {
-  if (session.i >= session.items.length) return finish();
   const item = session.items[session.i];
   const q = item.question;
   const st = { q, item, response: null, confidence: null, shownAt: performance.now(), duration: 0, saved: false, flagged: false };
@@ -495,23 +516,28 @@ async function save(st, extra, rerender = false) {
   const box = app.querySelector('#reveal');
   box.querySelectorAll('button').forEach(b => (b.disabled = true));
   try {
-    const { attempt, grade } = await api.attempt({
+    const { attempt, grade, fix } = await api.attempt({
       question_id: st.q.id, session_id: session.id, response: st.response,
       confidence: st.confidence, duration_ms: st.duration, ...extra,
     });
     st.saved = true;
     session.results.push({ q: st.q, item: st.item, attempt, grade });
+    if (fix) {
+      app.querySelector('#confidence').classList.add('hidden');
+      const cover = app.querySelector('#answer');
+      return showFix(box, fix, { title: st.item.reason === 'new' ? 'First look: not yet' : 'Not quite', cover, onDone: outcome => { session.i++; fixed(fix, outcome); } });
+    }
     if (rerender) {
       box.querySelectorAll('.row').forEach(r => r.remove());
       const msg = attempt.needs_review
-        ? `<div class="verdict pending">Saved. Provisional ${pct(grade.score)}; Claude grades it after the session.</div>`
+        ? `<div class="verdict pending">Saved. Provisional ${pct(grade.score)}; Claude is grading it while you carry on.</div>`
         : `<div class="verdict bad">Saved as incorrect.</div>`;
       box.insertAdjacentHTML('beforeend', `${msg}<div class="row" style="margin-top:12px"><span class="spacer"></span><button class="primary" id="next-btn">${nextLabel()}</button></div>`);
     }
-    const next = box.querySelector('#next-btn');
-    next.disabled = false;
-    next.addEventListener('click', () => { session.i++; renderQuestion(); });
-    next.focus();
+    const btn = box.querySelector('#next-btn');
+    btn.disabled = false;
+    btn.addEventListener('click', () => { session.i++; next(); });
+    btn.focus();
   } catch (e) {
     // Next has no handler until a save succeeds, so offer a retry rather than a dead button.
     box.querySelector('#save-error')?.remove();
@@ -545,16 +571,17 @@ function openFlag(st) {
 async function finish() {
   session.current = null;
   session.done = true;
-  let queued = [];
   if (session.results.length) {
-    try { ({ jobs: queued } = await api.endSession(session.id)); } catch (e) { toast(`✗ ${h(e.message)}`, 'bad'); }
+    try { await api.endSession(session.id); } catch (e) { toast(`✗ ${h(e.message)}`, 'bad'); }
   }
-  session.queued = queued;
+  app.innerHTML = '';
   await refreshSummary();
 }
 
 async function refreshSummary() {
-  const live = session.results.length ? await api.session(session.id) : { attempts: [], grading: false };
+  if (!session?.done) return;
+  const live = session.results.length ? await api.session(session.id) : { attempts: [], fixes: [], grading: false };
+  if (!session?.done) return; // a new session started meanwhile
   renderSummary(live);
 }
 
@@ -562,40 +589,50 @@ function renderSummary(live) {
   const byId = new Map(live.attempts.map(a => [a.id, a]));
   const rows = session.results.map(r => ({ ...r, live: byId.get(r.attempt.id) }));
   const scoreOf = r => r.live?.score ?? r.grade.score;
-  const statusOf = r => r.live?.status ?? r.grade.status;
-  const pending = rows.filter(r => statusOf(r) === 'pending').length;
-  const score = rows.length ? rows.reduce((a, r) => a + scoreOf(r), 0) / rows.length : null;
-  const missed = new Map();
-  for (const r of rows) for (const [cid, s] of Object.entries(r.live?.per_concept ?? r.grade.perConcept)) if (s < MISS) missed.set(cid, (missed.get(cid) ?? 0) + 1);
+  const isPending = r => (r.live?.status ?? r.grade.status) === 'pending';
+  const pending = rows.filter(isPending).length;
+  const solid = rows.filter(r => scoreOf(r) >= FULL).length, missed = rows.filter(r => scoreOf(r) < MISS).length;
+  const partly = rows.length - solid - missed;
   const reviewed = rows.filter(r => r.live?.review);
   if (!pending && reviewed.length) markReviewsSeen(reviewed.map(r => r.live.review.ts).sort().at(-1));
-  const generating = (session.queued ?? []).filter(j => j.kind === 'generate');
 
-  app.innerHTML = `
-    <section class="card">
-      <h1>Session complete</h1>
-      ${rows.length ? `<div class="row" style="align-items:baseline;gap:16px;margin:8px 0 4px">
-        <span class="big-score">${pct(score)}</span>
-        <span class="muted">${rows.length} answered${pending ? ` · ${pending} pending review, score is provisional` : ''}</span></div>` :
-        '<p class="muted">No questions answered.</p>'}
-      ${pending ? `<p class="small" style="margin-top:10px">${live.grading
-        ? `<span class="spinner" style="display:inline-block;vertical-align:middle"></span> Claude is grading ${plural(pending, 'written answer')}. Results appear here when it's done, usually within a minute.`
-        : `${plural(pending, 'answer')} waiting for Claude. <button class="small" id="grade-now">Grade now</button>`}</p>` : ''}
-      ${generating.length ? `<p class="small muted">Also writing new questions for ${generating.map(j => `<b>${h(j.params.topic)}</b>`).join(', ')} so your next session has enough.</p>` : ''}
-    </section>
-    ${missed.size ? `<section class="card"><h2>Concepts to revisit</h2><ul>
-      ${[...missed.keys()].map(id => { const c = kb.concepts.find(x => x.id === id); if (!c) return '';
-        return `<li><a href="${noteHref(c.note)}">${h(c.title)}</a> <span class="muted small">${h(c.topic)}</span> · <a class="small" href="?scope=${encodeURIComponent('concept:' + id)}">quiz with related</a></li>`; }).join('')}
-    </ul></section>` : ''}
-    ${rows.length ? `<section class="card"><h2>Questions</h2><table class="plain"><tbody>
-      ${rows.map(r => `<tr><td>${h(truncate(promptOf(r.q), 110))}</td>
-        <td class="num">${statusOf(r) === 'pending' ? `<span class="chip pending">${pct(scoreOf(r))} pending</span>`
-          : scoreOf(r) >= FULL ? '<span class="chip good">✓</span>' : `<span class="chip bad">${pct(scoreOf(r))}</span>`}</td></tr>`).join('')}
-    </tbody></table></section>` : ''}
-    ${reviewed.length ? `<section class="card"><h2>Claude's feedback</h2>${reviewed.map(r => reviewItem(r.live.review)).join('')}</section>` : ''}
-    ${session.short_topics?.length && session.items.length < session.size ? `<div class="banner warn small">This session was ${session.size - session.items.length} short of ${session.size}: not enough unseen questions in ${session.short_topics.map(t => `<b>${h(t)}</b>`).join(', ')}.${kb.automation.topup.enabled ? ' New ones are generated automatically when a topic runs low.' : ''}</div>` : ''}
-    <div class="row"><button class="primary" id="again-btn">New session</button><a class="btn" href="dashboard.html">Dashboard</a></div>`;
+  if (!app.querySelector('#sum-head')) {
+    app.innerHTML = `<section class="card" id="sum-head"></section><section class="card hidden" id="sum-fix"></section><section class="card hidden" id="sum-details"></section>
+      <div class="row" style="margin-top:16px"><button id="again-btn">New session</button><a class="btn" href="dashboard.html">Dashboard</a></div>`;
+    app.querySelector('#again-btn').addEventListener('click', () => { session = null; start(); });
+  }
+  const streak = live.streak ?? kb.stats.streak;
+  app.querySelector('#sum-head').innerHTML = rows.length ? `
+    <h1>${[solid && `${solid} solid`, partly && `${partly} partly there`, missed && `${missed} missed`].filter(Boolean).join(', ')}</h1>
+    <p class="muted" style="margin:0">${streak.today_count >= streak.threshold ? `Streak day done: ${streak.today_count} today.` : `${streak.today_count} of ${streak.threshold} for today's streak. A fixed miss counts as an answer.`}</p>
+    ${pending ? `<p class="small" style="margin:8px 0 0">${live.grading
+      ? `<span class="spinner" style="display:inline-block;vertical-align:middle"></span> Claude is still grading ${plural(pending, 'answer')}.`
+      : `${plural(pending, 'answer')} waiting for Claude. <button class="small" id="grade-now">Grade now</button>`}</p>` : ''}`
+    : '<h1>No questions answered</h1>';
   const g = app.querySelector('#grade-now');
   if (g) action(g, async () => { await api.review(); await refreshSummary(); });
-  app.querySelector('#again-btn').addEventListener('click', () => { session = null; start(); });
+
+  // One fix at a time. Never replace a card the learner is working in.
+  const slot = app.querySelector('#sum-fix');
+  if (!slot.querySelector('.fix')) {
+    const left = (live.fixes ?? []).filter(f => !session.putOff.has(f.attempt_id));
+    const shown = Math.min(left.length, MAX_FIXES - session.endFixes);
+    slot.classList.toggle('hidden', shown <= 0);
+    if (shown > 0) {
+      const fix = left[0];
+      showFix(slot, fix, {
+        title: shown > 1 ? `Fix this first, then ${shown - 1} more` : 'One to fix', showQuestion: true,
+        onDone: () => { session.endFixes++; session.putOff.add(fix.attempt_id); slot.innerHTML = ''; refreshSummary(); },
+      });
+    }
+  }
+
+  const details = app.querySelector('#sum-details');
+  if (details.querySelector('.dispute input')) return; // a dispute is being written
+  const open = new Set([...details.querySelectorAll('details[open]')].map(d => d.dataset.id));
+  details.classList.toggle('hidden', !rows.length);
+  details.innerHTML = `<h2>Details</h2>${rows.map(r => `<details class="fold" data-id="${h(r.attempt.id)}"${open.has(r.attempt.id) ? ' open' : ''}>
+    <summary>${h(truncate(promptOf(r.q), 90))}${isPending(r) ? '<span class="chip pending">grading</span>'
+      : scoreOf(r) >= FULL ? '<span class="chip good">✓</span>' : `<span class="chip ${scoreOf(r) < MISS ? 'bad' : 'pending'}">${pct(scoreOf(r))}</span>`}</summary>
+    ${r.live?.review ? reviewItem(r.live.review) : `<div class="review-item small">${r.q.type === 'mc' ? `<p><b>${h(r.q.options[r.q.answer])}</b></p>` : r.q.type === 'cloze' ? `<p><b>${h(r.q.accept[0])}</b></p>` : ''}${md(r.q.explanation)}</div>`}</details>`).join('')}`;
 }

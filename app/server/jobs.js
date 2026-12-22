@@ -1,6 +1,7 @@
 // Background jobs: grading, generating, ingesting, fetching sources. Each kind runs in a lane and
-// each lane runs one job at a time, so Claude calls never overlap (predictable cost, no write
-// races) while a slow download doesn't hold up grading. Finished jobs are appended to
+// each lane runs one job at a time: `claude` (generate, ingest, plan), `live` (grading and tutoring,
+// which the learner is waiting on) and `io` (downloads). Writes go through repo transactions, so
+// jobs in different lanes can't race. Finished jobs are appended to
 // log/jobs.jsonl so the activity page survives restarts.
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -87,6 +88,22 @@ export class Jobs extends EventEmitter {
     if (job.status === 'queued') { this._finish(job, 'cancelled', { summary: 'Cancelled before it started' }); }
     else if (job.status === 'running') job._abort?.abort();
     return job;
+  }
+
+  /** Queue a job and wait for its result. Rejects if it fails, is cancelled or hits a usage limit. */
+  run(kind, params, opts) {
+    return new Promise((resolve, reject) => {
+      const { id } = this.enqueue(kind, params, opts);
+      const check = j => {
+        if (j.id !== id || j.status === 'running' || (j.status === 'queued' && !j.limit_waits)) return;
+        this.off('job', check);
+        if (j.status === 'done') return resolve(j.result);
+        // Paused by a usage limit: nobody waits hours for this reply, so drop the job.
+        if (j.status === 'queued') queueMicrotask(() => this.cancel(id));
+        reject(new Error(j.error ?? (j.status === 'queued' ? 'Claude\'s usage limit is reached. Try again later.' : 'Cancelled')));
+      };
+      this.on('job', check);
+    });
   }
 
   /** Resolves when no job is queued or running. For tests and the CLI. */

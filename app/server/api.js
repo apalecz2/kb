@@ -8,12 +8,13 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { HttpError, readJSON } from './http.js';
 import { PATHS } from './repo.js';
-import { buildSession, parseScope, parseMix, activeConceptsInScope, formatScope } from '../core/select.js';
+import { buildSession, openFixes, MAX_FIXES, parseScope, parseMix, activeConceptsInScope, formatScope } from '../core/select.js';
 import { PRIORITIES } from '../core/focus.js';
 import { isoLocal } from '../core/util.js';
-import { attemptFields, resolveGrade, rubricOf } from '../core/grade.js';
+import { attemptFields, resolveGrade, rubricOf, MISS } from '../core/grade.js';
 import { validateKB } from '../core/validate.js';
 import { pendingAttempts } from './tasks/review.js';
+import { fixView, TUTOR_ASKS, MAX_TURNS } from './tasks/tutor.js';
 import { automationConfig, AUTOMATION_DEFAULTS } from './automation.js';
 import { approveDraft, setDraftStatus, listDrafts, publicDraft, draftPath, draftSourceIds } from './drafts.js';
 import { KINDS } from './sources/acquire.js';
@@ -102,7 +103,7 @@ export function registerApi(router, { store, jobs, automation, hub, usage }) {
       items: plan.items.map(({ question_id, concept_id, reason, topic, detail }) => ({ question_id, concept_id, reason, topic, detail })),
       due: ids.filter(id => s.state.concepts[id]?.due_now).length,
       fresh: ids.filter(id => !s.state.concepts[id]?.attempts).length,
-      ready: plan.items.length, short_topics: plan.items.length < size ? shortTopics(s, plan, scope) : [],
+      ready: plan.items.length, fixes: Math.min(plan.fixes.length, MAX_FIXES), short_topics: plan.items.length < size ? shortTopics(s, plan, scope) : [],
     };
   });
 
@@ -116,6 +117,7 @@ export function registerApi(router, { store, jobs, automation, hub, usage }) {
     return {
       id: randomUUID(), scope: formatScope(scope), size, mix, plan: plan.plan,
       items: plan.items.map(it => ({ ...it, question: s.qById.get(it.question_id) })),
+      fixes: plan.fixes.slice(0, MAX_FIXES).map(f => fixView(s, f)),
       short_topics: plan.items.length < size ? shortTopics(s, plan, scope) : [],
     };
   });
@@ -131,7 +133,9 @@ export function registerApi(router, { store, jobs, automation, hub, usage }) {
       return { id: a.id, question_id: a.question_id, ts: a.ts, status: a.status, score: a.score, source: a.source, per_concept: a.perConcept,
         response: raw?.response ?? null, review: rv ? reviewView(s, rv) : null };
     });
-    return { id, attempts, grading: jobs.isPending('review') };
+    const mine = new Set(attempts.map(a => a.id));
+    const fixes = openFixes(Object.keys(s.state.concepts), s.state).filter(f => mine.has(f.attempt_id)).map(f => fixView(s, f));
+    return { id, attempts, fixes, streak: s.stats.streak, grading: jobs.isPending('review') };
   });
 
   r('POST', '/api/attempts', async req => {
@@ -149,7 +153,37 @@ export function registerApi(router, { store, jobs, automation, hub, usage }) {
       duration_ms: int(b.duration_ms, 0, 864e5, 0), ...fields,
     }]);
     automation.onAttempt(event).catch(e => console.error(e));
-    return { attempt: event, grade: resolveGrade(event, q, null) };
+    // A miss comes back with what the fix card needs, so it appears at once.
+    const after = await snap();
+    const fix = openFixes(q.concepts.map(c => after.index.resolve(c)).filter(Boolean), after.state).find(f => f.attempt_id === event.id);
+    return { attempt: event, grade: resolveGrade(event, q, null), fix: fix ? fixView(after, fix) : null };
+  });
+
+  // The learner worked through a miss (`fixed`, with what they wrote) or put it off (`skipped`).
+  r('POST', '/api/lessons', async req => {
+    const b = await readJSON(req);
+    const s = await snap();
+    const a = s.attempts.find(x => x.id === b.attempt_id);
+    if (!a) throw notFound(`No attempt ${b.attempt_id}`);
+    if (!['fixed', 'skipped'].includes(b.outcome)) throw bad('outcome must be fixed or skipped');
+    const response = String(b.response ?? '').trim().slice(0, 4000);
+    if (b.outcome === 'fixed' && !response) throw bad('Say the idea back in your own words first');
+    const missed = Object.entries(a.perConcept).filter(([, score]) => score < MISS).map(([id]) => id);
+    const events = await store.appendEvents(missed.map(concept_id => ({ type: 'lesson', concept_id, attempt_id: a.id, outcome: b.outcome, ...(response ? { response } : {}) })));
+    return { events, streak: (await snap()).stats.streak };
+  });
+
+  r('POST', '/api/tutor', async req => {
+    const b = await readJSON(req);
+    const s = await snap();
+    if (!s.attempts.some(a => a.id === b.attempt_id)) throw notFound(`No attempt ${b.attempt_id}`);
+    if (!Object.hasOwn(TUTOR_ASKS, b.ask ?? '')) throw bad(`ask must be one of ${Object.keys(TUTOR_ASKS).join(', ')}`);
+    if (!Array.isArray(b.turns) || b.turns.some(t => !['learner', 'tutor'].includes(t?.role) || typeof t.text !== 'string')) throw bad('turns must be [{ role, text }]');
+    if (b.turns.filter(t => t.role === 'learner').length > MAX_TURNS) throw bad('That is enough for one sitting. Say it back in your own words, or leave it for later.');
+    if (usage.pausedUntil()) throw new HttpError(429, 'Claude\'s usage limit is reached. The lesson and the answer still work.');
+    const turns = b.turns.map(t => ({ role: t.role, text: t.text.slice(0, 2000) }));
+    try { return await jobs.run('tutor', { attempt_id: b.attempt_id, ask: b.ask, turns }, { reason: 'manual' }); }
+    catch (e) { throw new HttpError(502, e.message); }
   });
 
   r('POST', '/api/flags', async req => {

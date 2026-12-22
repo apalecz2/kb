@@ -15,6 +15,12 @@ export const MIXES = ['balanced', 'new', 'review'];
 /** Defaults for config.session. */
 export const SESSION_DEFAULTS = { new_share: 0.4, new_per_day: 20, new_order: 'recent', review_ahead: true };
 
+/** Limits that keep a session from being mostly things the learner just got wrong. */
+const MAX_FOLLOWUPS = 2;
+const MISSED_SHARE = 0.2;
+const MISSED_DAYS = 7;
+export const MAX_FIXES = 3;
+
 export const sessionSettings = config => ({ ...SESSION_DEFAULTS, ...(config?.session ?? {}) });
 export const parseMix = m => (MIXES.includes(m) ? m : 'balanced');
 
@@ -108,6 +114,7 @@ export function openDrills(questions, state) {
  */
 export function isEligible(q, state, config, now = new Date(), drills = null) {
   if (q.type === 'long' && drills?.get(q.id)) return false;
+  if (q.drill_of && q.created === dayOf(isoLocal(now))) return false; // written today: let it rest
   const m = state.questions[q.id];
   if (!m || !m.last_ts) return true;
   const days = q.type === 'long' ? (config.long_answer?.repeat_days ?? 30) : (config.unseen_days ?? 14);
@@ -162,8 +169,31 @@ export function newToday(state, now = new Date()) {
   return Object.values(state.concepts ?? {}).filter(s => s.introduced && dayOf(s.introduced) === today).length;
 }
 
+/** Is a concept being taught (open gap) or resting after a fix, so not to be quizzed now? */
+export const isResting = (s, now = new Date()) => !!s?.gap || (!!s?.rest_until && Date.parse(s.rest_until) > now);
+
+/** Was a concept missed within the last MISSED_DAYS days? */
+const missedLately = (s, now) => !!s?.last_miss && now - Date.parse(s.last_miss) < MISSED_DAYS * 86400e3;
+
+/** The missed answers behind open gaps among these concepts, newest first: one fix per answer. */
+export function openFixes(conceptIds, state) {
+  const out = new Map();
+  for (const id of conceptIds) {
+    const s = state.concepts?.[id];
+    if (!s?.gap) continue;
+    const f = out.get(s.gap.attempt_id) ?? out.set(s.gap.attempt_id, { ...s.gap, concepts: [], stuck: false }).get(s.gap.attempt_id);
+    f.concepts.push(id);
+    f.stuck ||= !!s.stuck;
+  }
+  return [...out.values()].sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts));
+}
+
+const EASE = { mc: 0, cloze: 0, short: 1, long: 2 };
+
 /**
- * Build a session. Concepts fall into four groups:
+ * Build a session. A concept with an open gap is never asked: it comes back in `fixes`, to be
+ * taught. One that was just fixed rests first. Recently missed concepts fill at most a fifth of a
+ * session, and at most two items are follow-ups. The other concepts fall into four groups:
  *
  * - **followup**: has an open follow-up question on a point missed in a long answer;
  * - **due**: FSRS says recall has dropped to the target; lowest predicted recall first;
@@ -179,7 +209,7 @@ export function newToday(state, now = new Date()) {
  * Only concepts with a question that can be asked now are counted; the rest are in `shortage`.
  *
  * @returns {{ items: [{question_id, concept_id, reason, topic, pass, detail}], shortage: {topic: count},
- *   scopeSize: number, plan: object }}  plan: the counts and limits behind the choice, for display.
+ *   scopeSize: number, plan: object, fixes: Array }}  plan: the counts and limits behind the choice, for display.
  */
 export function buildSession({ scope, size, mix = 'balanced', concepts, questions, state, config, now = new Date(), random = Math.random, focus: focusDoc = null }) {
   mix = parseMix(mix);
@@ -198,15 +228,23 @@ export function buildSession({ scope, size, mix = 'balanced', concepts, question
     if (id) (qsFor.get(id) ?? qsFor.set(id, []).get(id)).push(q);
   }
 
-  const eligible = q => isEligible(q, state, config, now, drills);
   const openFollowup = q => q.drill_of && !(state.questions[q.id]?.last_score >= FULL);
   const cs = id => state.concepts?.[id];
+  // A question is out if any concept it covers is being taught or resting, not only the one it is picked for.
+  const canonical = q => q.concepts.map(c => index.resolve(c)).filter(Boolean);
+  const askable = q => isEligible(q, state, config, now, drills) && !canonical(q).some(id => isResting(cs(id), now));
+  const allowedDrills = new Set(inScope.filter(id => !isResting(cs(id), now))
+    .sort((a, b) => (cs(a)?.recall ?? 0) - (cs(b)?.recall ?? 0))
+    .map(id => (qsFor.get(id) ?? []).find(q => openFollowup(q) && askable(q))?.id).filter(Boolean).slice(0, MAX_FOLLOWUPS));
+  const eligible = q => askable(q) && (!openFollowup(q) || allowedDrills.has(q.id));
+  const lately = q => canonical(q).some(id => missedLately(cs(id), now));
 
   // Group the concepts that can be asked now; the rest are short of questions.
   const followup = [], due = [], fresh = [], ahead = [];
   const shortage = {};
-  let dueShort = 0;
+  let dueShort = 0, resting = 0;
   for (const id of inScope) {
+    if (isResting(cs(id), now)) { if (!cs(id).gap) resting++; continue; }
     const options = (qsFor.get(id) ?? []).filter(eligible);
     const s = cs(id);
     if (!options.length) {
@@ -251,19 +289,24 @@ export function buildSession({ scope, size, mix = 'balanced', concepts, question
   const qJitter = new Map();
   const qj = q => qJitter.get(q.id) ?? qJitter.set(q.id, random()).get(q.id);
   const picked = [], usedQ = new Set();
+  // Asked for one concept by name: then practising it is the point.
+  let missedLeft = scope.kind === 'concept' ? Infinity : Math.max(1, Math.floor(size * MISSED_SHARE));
   // One question per concept per pass, in rank order. Later passes give concepts a second
   // (third, ...) question only while the session is still short and unused questions remain.
   for (let pass = 0; picked.length < size; pass++) {
     const before = picked.length;
     for (const [id, reason] of ranked) {
       if (picked.length >= size) break;
-      const options = (qsFor.get(id) ?? []).filter(q => !usedQ.has(q.id) && eligible(q));
+      const options = (qsFor.get(id) ?? []).filter(q => !usedQ.has(q.id) && eligible(q) && (missedLeft > 0 || !lately(q)));
       if (options.length === 0) continue;
       // Follow-ups on missed points first, then never-seen, then the one seen longest ago; ties random.
       const gap = q => (openFollowup(q) ? 0 : 1);
-      options.sort((a, b) => (gap(a) - gap(b)) || (lastSeen(state, a) - lastSeen(state, b)) || (qj(a) - qj(b)));
+      // A concept that keeps going wrong gets an easier kind of question first.
+      const ease = q => (cs(id)?.stuck ? EASE[q.type] : 0);
+      options.sort((a, b) => (gap(a) - gap(b)) || (ease(a) - ease(b)) || (lastSeen(state, a) - lastSeen(state, b)) || (qj(a) - qj(b)));
       const q = options[0], s = cs(id);
       usedQ.add(q.id);
+      if (lately(q)) missedLeft--;
       picked.push({
         question_id: q.id, concept_id: id, reason: pass ? 'extra' : reason, topic: index.byId.get(id).topic, pass,
         detail: { recall: s?.recall ?? null, due: s?.due ?? null, attempts: s?.attempts ?? 0, added: s?.added ?? null,
@@ -283,6 +326,7 @@ export function buildSession({ scope, size, mix = 'balanced', concepts, question
     mix, size, counts,
     available: { followup: F.length, due: D.length, new: N.length, ahead: ahead.length },
     due_short: dueShort,
+    resting,
     new_target: newTarget,
     new_per_day: Number.isFinite(perDay) ? perDay : 0,
     new_today: introduced,
@@ -291,7 +335,7 @@ export function buildSession({ scope, size, mix = 'balanced', concepts, question
     new_order: opts.new_order,
     review_ahead: !!opts.review_ahead,
   };
-  return { items, shortage, scopeSize: inScope.length, plan };
+  return { items, shortage, scopeSize: inScope.length, plan, fixes: openFixes(inScope, state) };
 }
 
 /**

@@ -1,10 +1,13 @@
 // Replays the whole log into state.json and stats.json. Pure: everything is passed in.
-import { resolveGrade, ratingFor, selfScore, fullAtFor, FULL } from './grade.js';
+import { resolveGrade, ratingFor, selfScore, fullAtFor, FULL, MISS } from './grade.js';
 import { makeScheduler, stateName } from './scheduler.js';
 import { conceptIndex } from './schema.js';
 import { makeFocus } from './focus.js';
 import { conceptAdded } from './recency.js';
-import { dayOf, isoLocal, isoWeek, addDays } from './util.js';
+import { dayOf, isoLocal, isoWeek, addDays, dayCount } from './util.js';
+
+/** After a miss is fixed, the concept rests this long before a quiz asks about it again. */
+export const REST_DAYS = 2;
 
 const byTs = (a, b) => (Date.parse(a.ts) - Date.parse(b.ts)) || (a._line ?? 0) - (b._line ?? 0);
 
@@ -33,6 +36,8 @@ export function replay({ config, concepts, questions, events, now = new Date(), 
 
   // Pass 1: reviews by attempt (the latest review wins), flags and retirements.
   const reviewsByAttempt = new Map();
+  const lastLesson = new Map(); // concept id -> its latest lesson event
+  const fixedAttempts = new Set(), fixes = {}; // day -> misses fixed
   const attemptIds = new Set(sorted.filter(e => e.type === 'attempt').map(e => e.id));
   const qMeta = new Map(questions.map(q => [q.id, { attempts: 0, last_ts: null, last_score: null, last_status: null, flags: 0, flagged: false, retired: false, replaced_by: null }]));
   const metaOf = id => qMeta.get(id) ?? null;
@@ -46,6 +51,16 @@ export function replay({ config, concepts, questions, events, now = new Date(), 
     } else if (e.type === 'retire') {
       const m = metaOf(e.question_id);
       if (m) { m.retired = true; m.flagged = false; m.replaced_by = e.replaced_by; }
+    } else if (e.type === 'lesson') {
+      if (!attemptIds.has(e.attempt_id)) { issues.push(`lesson ${e.id}: unknown attempt ${e.attempt_id}`); continue; }
+      const id = index.resolve(e.concept_id);
+      if (!id) { issues.push(`lesson ${e.id}: unknown concept ${e.concept_id}`); continue; }
+      lastLesson.set(id, e);
+      // A fix counts toward the streak once per missed answer, and only if the learner said it back.
+      if (e.outcome === 'fixed' && e.response?.trim() && !fixedAttempts.has(e.attempt_id)) {
+        fixedAttempts.add(e.attempt_id);
+        fixes[dayOf(e.ts)] = (fixes[dayOf(e.ts)] ?? 0) + 1;
+      }
     }
   }
 
@@ -108,6 +123,7 @@ export function replay({ config, concepts, questions, events, now = new Date(), 
       introduced: h[0]?.ts ?? null,
       recall: recall == null ? null : round(recall, 4),
       mastery,
+      ...gapOf(h, lastLesson.get(c.id)),
       archived: focus.conceptArchived(c.id),
       priority: focus.priorityOf(c.id),
       // Archived concepts keep their schedule but are never due.
@@ -144,6 +160,8 @@ export function replay({ config, concepts, questions, events, now = new Date(), 
       }
     }
   }
+
+  for (const [day, n] of Object.entries(fixes)) (days[day] ??= { attempts: 0, final: 0, score_sum: 0, pending: 0 }).fixes = n;
 
   const topics = {};
   for (const c of concepts) {
@@ -186,7 +204,7 @@ export function replay({ config, concepts, questions, events, now = new Date(), 
   };
   const stats = {
     v: 1, generated: isoLocal(now), today,
-    streak: { ...streak, threshold, today_count: days[today]?.attempts ?? 0 },
+    streak: { ...streak, threshold, today_count: dayCount(days[today]) },
     totals: {
       attempts: attempts.length, pending,
       due_now: Object.values(conceptState).filter(s => s.due_now).length,
@@ -210,7 +228,7 @@ export function replay({ config, concepts, questions, events, now = new Date(), 
  * Streak days, with repair and freezes. Everything is derived from per-day answer counts, so the
  * result is the same however often the log is replayed.
  *
- * - A day is **met** when it has at least `threshold` answers.
+ * - A day is **met** when it has at least `threshold` answers; a fixed miss counts as an answer.
  * - **Repair:** a missed day is made up by answering more than the threshold on the next
  *   `repair_window_days` days. The surplus on those days fills the missed day's shortfall
  *   (earliest missed day first). While its window is still open the day is **pending**: the
@@ -220,7 +238,7 @@ export function replay({ config, concepts, questions, events, now = new Date(), 
  *   (**frozen**): the streak continues but the day doesn't add to it.
  * - Today not being met yet never breaks the streak.
  *
- * @param {object} days       { 'YYYY-MM-DD': { attempts } }
+ * @param {object} days       { 'YYYY-MM-DD': { attempts, fixes? } }
  * @param {string} today
  * @param {number} threshold
  * @param {object} [opts]     { repair_window_days = 2, freeze_every = 7, max_freezes = 2 }
@@ -233,7 +251,7 @@ export function computeStreak(days, today, threshold, opts = {}) {
   const window = opts.repair_window_days ?? 2;
   const freezeEvery = opts.freeze_every ?? 7;
   const maxFreezes = opts.max_freezes ?? 2;
-  const count = d => days[d]?.attempts ?? 0;
+  const count = d => dayCount(days[d]);
   const active = Object.keys(days).filter(d => count(d) > 0 && d <= today).sort();
   const status = {};
   if (!active.length) return { current: 0, best: 0, today_met: false, freezes: 0, repair: null, status };
@@ -279,6 +297,22 @@ export function computeStreak(days, today, threshold, opts = {}) {
   }
   if (repair) repair.pending_days = pendingDays;
   return { current, best, today_met: count(today) >= threshold, freezes, repair, status };
+}
+
+/**
+ * Where a concept stands after its latest answer.
+ * - gap: that answer was a miss and no fix has been recorded since: teach it, don't quiz it.
+ * - rest_until: the miss was fixed; leave the concept alone until then.
+ * - last_miss: when it was last missed. stuck: 3 or more misses in the last 5 answers.
+ */
+function gapOf(h, lesson) {
+  const last = h.at(-1);
+  const out = { gap: null, rest_until: null, last_miss: h.findLast(x => x.score < MISS)?.ts ?? null, stuck: h.slice(-5).filter(x => x.score < MISS).length >= 3 };
+  if (!last || last.score >= MISS) return out;
+  const fixed = lesson?.outcome === 'fixed' && Date.parse(lesson.ts) >= Date.parse(last.ts);
+  if (fixed) out.rest_until = isoLocal(new Date(Date.parse(lesson.ts) + REST_DAYS * 86400e3));
+  else out.gap = { attempt_id: last.attempt_id, question_id: last.question_id, ts: last.ts };
+  return out;
 }
 
 function groupByTopic(perConcept, topicOf) {

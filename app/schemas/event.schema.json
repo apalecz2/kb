@@ -24,7 +24,8 @@
         "attempt",
         "review",
         "flag",
-        "retire"
+        "retire",
+        "lesson"
       ]
     }
   },
@@ -216,6 +217,39 @@
               "string",
               "null"
             ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "lesson"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "concept_id",
+          "attempt_id",
+          "outcome"
+        ],
+        "properties": {
+          "concept_id": {
+            "type": "string"
+          },
+          "attempt_id": {
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "fixed",
+              "skipped"
+            ]
+          },
+          "response": {
+            "type": "string"
           }
         }
       }

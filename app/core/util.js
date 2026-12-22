@@ -88,3 +88,6 @@ export function parseReply(structured, text) {
   try { return JSON.parse(t); }
   catch { throw new Error(`Could not parse Claude's reply as JSON: ${t.slice(0, 500)}`); }
 }
+
+/** What a day adds up to for the streak: answers plus misses fixed. */
+export const dayCount = d => (d?.attempts ?? 0) + (d?.fixes ?? 0);

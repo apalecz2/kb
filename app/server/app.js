@@ -6,6 +6,7 @@ import { Automation } from './automation.js';
 import { Router, EventHub, createHttpServer } from './http.js';
 import { runClaude } from './claude.js';
 import { review } from './tasks/review.js';
+import { tutor } from './tasks/tutor.js';
 import { generate } from './tasks/generate.js';
 import { ingest, plan } from './tasks/ingest.js';
 import { acquire } from './sources/acquire.js';
@@ -36,7 +37,7 @@ export async function createApp({ root, token = null, claude = runClaude }) {
   // Usage limits: Claude jobs wait while a limit is in force and resume when it resets.
   const usage = new Usage(repo);
   await usage.load();
-  const jobs = new Jobs(repo, { gate: lane => (lane === 'claude' ? usage.pausedUntil() : null), onRateLimited: e => usage.rejected(e) });
+  const jobs = new Jobs(repo, { gate: lane => (lane !== 'io' ? usage.pausedUntil() : null), onRateLimited: e => usage.rejected(e) });
   await jobs.load();
   const withLimits = opts => claude({ ...opts, onRateLimit: info => usage.record(info) });
   const env = { store, claude: withLimits, jobs };
@@ -47,7 +48,9 @@ export async function createApp({ root, token = null, claude = runClaude }) {
     plan: p => `Plan parts for ${p.source_id}`,
     acquire: p => `Add ${p.kind} source${p.title ? ` "${p.title}"` : ''}`,
   };
-  jobs.register('review', { lane: 'claude', title: titleOf.review, run: ctx => review(ctx, env) });
+  // The learner is waiting on these two, so they have their own lane: a long generate or ingest can't hold them up.
+  jobs.register('review', { lane: 'live', title: titleOf.review, run: ctx => review(ctx, env) });
+  jobs.register('tutor', { lane: 'live', title: () => 'Tutor a missed answer', run: ctx => tutor(ctx, env) });
   jobs.register('generate', { lane: 'claude', title: titleOf.generate, run: ctx => generate(ctx, env) });
   jobs.register('ingest', { lane: 'claude', title: titleOf.ingest, run: ctx => ingest(ctx, env) });
   jobs.register('plan', { lane: 'claude', title: titleOf.plan, run: ctx => plan(ctx, env) });

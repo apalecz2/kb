@@ -174,7 +174,7 @@ export async function review(ctx, { store, claude }, { dryRun = false } = {}) {
   ctx.log(`${pending.length} attempt(s) to ${again ? 're-grade' : 'grade'}, ${chunks.length} claude -p call(s)`);
   if (dryRun) return { summary: 'Dry run', result: { prompts: chunks.map(build) } };
 
-  let written = 0, still = 0, usedModel = null;
+  let written = 0, still = 0, usedModel = null, lastError = null;
   for (const [ci, items] of chunks.entries()) {
     const todo = new Map(items.map(x => [x.attempt.id, x]));
     for (const tryNo of [1, 2]) { // on invalid output, retry once
@@ -184,7 +184,8 @@ export async function review(ctx, { store, claude }, { dryRun = false } = {}) {
       try {
         out = await claude({ prompt: build([...todo.values()]), schema: REVIEW_OUT, cwd: store.repo.root, tools: [], model, signal: ctx.signal });
       } catch (e) {
-        if (e.cancelled || e.rateLimited) throw e; // a usage limit pauses the job instead
+        if (e.cancelled || e.rateLimited || e.signedOut) throw e; // a usage limit pauses the job instead
+        lastError = e.message;
         ctx.log(`claude -p failed: ${e.message}`);
         continue;
       }
@@ -246,6 +247,6 @@ export async function review(ctx, { store, claude }, { dryRun = false } = {}) {
     still += todo.size;
   }
   const summary = `${again ? 'Re-graded' : 'Graded'} ${written} answer${written === 1 ? '' : 's'}${flagged.size ? `, flagged ${flagged.size} unfair rubric${flagged.size === 1 ? '' : 's'}` : ''}${drillCount ? `, added ${drillCount} follow-up question${drillCount === 1 ? '' : 's'} for missed points` : ''}${still ? `, ${still} still pending` : ''}`;
-  if (!written && still) throw new Error(`${summary}. Claude's replies were unusable; see the log.`);
+  if (!written && still) throw new Error(`${summary}. ${lastError ?? 'Claude\'s replies were unusable; see the log.'}`);
   return { summary, result: { reviewed: written, pending: still, drills: drillCount, model: usedModel } };
 }

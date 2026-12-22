@@ -120,7 +120,7 @@ export function validateKB({ schemas, config, conceptsDoc, sourcesDoc, pool, log
     if (!validate(schemas.event, ev).length) events.push(ev);
   }
   for (const ev of events) {
-    if (ev.type === 'review' && !attempts.has(ev.attempt_id)) errors.push(`event ${ev.id} (review): unknown attempt "${ev.attempt_id}"`);
+    if (['review', 'lesson'].includes(ev.type) && !attempts.has(ev.attempt_id)) errors.push(`event ${ev.id} (${ev.type}): unknown attempt "${ev.attempt_id}"`);
   }
 
   return { errors, warnings, questions, events, notes: info };

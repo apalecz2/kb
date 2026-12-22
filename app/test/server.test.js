@@ -251,8 +251,52 @@ describe('server', () => {
     // The next session asks the follow-ups, not the long question again.
     const next = (await POST('/api/sessions', { scope: 'concept:dns.migration', size: 20 })).data;
     assert.ok(!next.items.some(i => i.question_id === item.question_id));
-    assert.ok(next.items.some(i => i.question.drill_of));
+    assert.ok(!next.items.some(i => i.question.drill_of), 'a follow-up rests on the day it was written');
+    assert.ok(next.fixes.some(f => f.question.id === item.question_id && f.missed.length), 'the miss comes back as something to fix');
     assert.deepEqual((await GET('/api/kb')).data.errors, []);
+  });
+
+  test('a miss is taught, then rests: lesson events, streak and tutor', async () => {
+    const pool = await lines('questions/pool.jsonl');
+    const mc = pool.find(q => q.type === 'mc');
+    const { data: at } = await POST('/api/attempts', { question_id: mc.id, session_id: 'fix-session', response: (mc.answer + 1) % 4, confidence: 2 });
+    assert.equal(at.fix.attempt_id, at.attempt.id);
+    assert.ok(at.fix.lesson.length > 0, 'the note section comes with it');
+    const concept = at.fix.concepts[0];
+    const before = (await GET('/api/kb')).data;
+    assert.equal(before.concept_state[concept].gap.attempt_id, at.attempt.id);
+
+    const asked = (await POST('/api/sessions', { scope: 'all', size: 50 })).data;
+    assert.ok(!asked.items.some(i => i.question.concepts.includes(concept)), 'never quizzed while the gap is open');
+
+    const turn = await POST('/api/tutor', { attempt_id: at.attempt.id, ask: 'explain', turns: [{ role: 'learner', text: 'help' }] });
+    assert.equal(turn.status, 200, JSON.stringify(turn.data));
+    assert.ok(turn.data.reply && turn.data.question);
+    const many = Array.from({ length: 7 }, () => ({ role: 'learner', text: 'x' }));
+    assert.equal((await POST('/api/tutor', { attempt_id: at.attempt.id, ask: 'chat', turns: many })).status, 400);
+
+    assert.equal((await POST('/api/lessons', { attempt_id: at.attempt.id, outcome: 'fixed' })).status, 400, 'a fix needs a say-back');
+    const { data: done } = await POST('/api/lessons', { attempt_id: at.attempt.id, outcome: 'fixed', response: 'In my words.' });
+    assert.equal(done.streak.today_count, before.stats.streak.today_count + 1);
+    const after = (await GET('/api/kb')).data;
+    assert.equal(after.concept_state[concept].gap, null);
+    assert.ok(Date.parse(after.concept_state[concept].rest_until) > Date.now());
+    assert.equal(after.concept_state[concept].due, before.concept_state[concept].due, 'the schedule does not move');
+    assert.deepEqual(after.errors, []);
+  });
+
+  test('grading does not wait for a long generate job', async () => {
+    let release;
+    const hold = new Promise(r => { release = r; });
+    app.jobs.register('slow', { lane: 'claude', title: () => 'slow', run: () => hold.then(() => ({ summary: 'ok' })) });
+    const slow = app.jobs.enqueue('slow');
+    const short = (await lines('questions/pool.jsonl')).find(q => q.type === 'short');
+    await POST('/api/attempts', { question_id: short.id, session_id: 'lane', response: 'x', confidence: 1, self_points: [] });
+    const { data } = await POST('/api/review');
+    while (!app.jobs.get(data.job.id).finished) await new Promise(r => setTimeout(r, 10));
+    assert.equal(app.jobs.get(slow.id).status, 'running');
+    release();
+    await app.jobs.idle();
   });
 
   test('archived topics leave All-topics sessions; priority is saved', async () => {
@@ -274,9 +318,10 @@ describe('server', () => {
   });
 
   test('a disputed grade is re-graded once more, and a flawed rubric is flagged', async () => {
-    const { data: s } = await POST('/api/sessions', { scope: 'concept:tls.certificates', size: 10 });
-    const item = s.items.find(i => i.question.type === 'short');
-    assert.ok(item, 'a short question');
+    const s = { id: 'dispute-session' };
+    const pool = await lines('questions/pool.jsonl');
+    const question = pool.find(q => q.type === 'short' && !q.drill_of);
+    const item = { question, question_id: question.id };
     const n = item.question.key_points.length;
     const { data: at } = await POST('/api/attempts', { question_id: item.question_id, session_id: s.id, response: 'An answer.', confidence: 2, self_points: [0, 1] });
     await POST(`/api/sessions/${s.id}/end`);

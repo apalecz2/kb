@@ -30,8 +30,9 @@ Other rules:
 - For a `cloze` attempt there is one key point (index 0): whether the learner's word or phrase is a
   correct fill for the blank, equivalent to an accepted answer (a synonym, spelling variant or more
   specific correct term counts; a different concept does not).
-- For every point that is partial or missed, add an entry to `missed` with its index and one
-  sentence on what was incomplete, missing or wrong. Be specific and brief.
+- For every point that is partial or missed, add an entry to `missed` with its index and one plain
+  sentence of 25 words or fewer. Say the correct idea and how it differs from what they wrote. The
+  learner reads this sentence first, on its own, so it must make sense without the rubric.
 - `comment`: for `long` attempts, two to three sentences on the learner's overall understanding.
   For other types, an empty string or one short sentence. Do not repeat the `missed` notes.
 - Answers may be bullet points or fragments. Judge the ideas, not the prose.
